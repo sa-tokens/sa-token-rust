@@ -29,29 +29,43 @@ impl Parse for BasicAttr {
             return Ok(Self { account, realm });
         }
         if input.peek(LitStr) {
-            account = input.parse::<LitStr>()?.value();
+            account = parse_account(input)?;
             return Ok(Self { account, realm });
         }
         while !input.is_empty() {
             let key: Ident = input.parse()?;
             input.parse::<Token![=]>()?;
-            let lit: LitStr = input.parse()?;
             if key == "account" {
-                account = lit.value();
+                account = parse_account(input)?;
             } else if key == "realm" {
-                realm = lit.value();
+                realm = input.parse::<LitStr>()?.value();
             } else {
                 return Err(syn::Error::new_spanned(
                     key,
                     "unknown field, use account / realm",
                 ));
             }
-            if input.peek(Token![,]) {
+            if !input.is_empty() {
                 input.parse::<Token![,]>()?;
             }
         }
         Ok(Self { account, realm })
     }
+}
+
+/// 账号必须是 `user:pass`，否则任何请求都通不过；空字符串表示使用配置中的账号。
+/// An account must read `user:pass` or no request could ever pass; an empty string selects the
+/// configured account.
+fn parse_account(input: ParseStream<'_>) -> syn::Result<String> {
+    let lit: LitStr = input.parse()?;
+    let account = lit.value();
+    if !account.is_empty() && !account.contains(':') {
+        return Err(syn::Error::new_spanned(
+            lit,
+            "the account must have the form \"user:pass\"",
+        ));
+    }
+    Ok(account)
 }
 
 pub(crate) fn sa_check_http_basic_impl(attr: TokenStream, item: TokenStream) -> TokenStream {

@@ -6,7 +6,7 @@ use poem::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use poem::{Request, Response};
 use sa_token_adapter::context::{CookieOptions, SaResponse};
 use sa_token_adapter::utils::build_cookie_string;
-use sa_token_plugin_common::{RequestView, impl_sa_request};
+use sa_token_plugin_common::{RequestView, full_path, impl_sa_request};
 use serde::Serialize;
 
 /// 借用请求，实现 `SaRequest` | Borrows a request and implements `SaRequest`
@@ -37,7 +37,16 @@ impl RequestView for PoemRequestAdapter<'_> {
     }
 
     fn raw_path(&self) -> &str {
-        self.request.uri().path()
+        // `nest` 会去掉前缀 | `nest` strips the prefix
+        full_path(
+            Some(self.request.original_uri().path()),
+            self.request.uri().path(),
+        )
+    }
+
+    fn raw_nested_path(&self) -> Option<&str> {
+        let current = self.request.uri().path();
+        (current != self.raw_path()).then_some(current)
     }
 
     fn method_name(&self) -> Cow<'_, str> {

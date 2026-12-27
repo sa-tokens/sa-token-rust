@@ -5,7 +5,6 @@
 use std::borrow::Cow;
 
 use sa_token_adapter::context::{CookieOptions, SaRequest, SaResponse, SameSite};
-use sa_token_adapter::utils::extract_bearer_or_value;
 
 use crate::config::{SaTokenConfig, TokenCookieConfig};
 use crate::token::TokenValue;
@@ -16,63 +15,71 @@ use crate::token::TokenValue;
 /// When `is_read_body` is true, only `get_param` (query / mapped form fields) is
 /// read — never consume the HTTP body in middleware.
 /// `is_read_body` 为 true 时只读 `get_param`（query / 已映射表单字段），绝不在中间件里消耗 HTTP body。
+///
+/// 依次尝试 token 头、`Authorization` 头、Cookie、查询参数，取第一个**可用**的值。`Basic` 等其他
+/// 认证方式的凭证、空的 `Bearer`，以及前端误传的 `null` / `undefined` 不算，不会挡住后面的来源。
+///
+/// Tries the token header, `Authorization`, the cookie and the query in turn and returns the
+/// first *usable* value. Credentials of other schemes such as `Basic`, an empty `Bearer` and a
+/// stray `null` / `undefined` from a front end do not count, so they cannot hide a later source.
 pub fn read_token<R: SaRequest>(req: &R, config: &SaTokenConfig) -> Option<String> {
     let name = config.token.name.as_str();
-    let filled = |value: &Cow<'_, str>| !value.trim().is_empty();
+    let prefix = config.token.prefix.as_deref();
+    let usable = |value: Cow<'_, str>| usable_token(&value, prefix);
 
-    let header = || {
-        req.header(name).filter(filled).or_else(|| {
+    let from_header = || {
+        req.header(name).and_then(usable).or_else(|| {
             (!name.eq_ignore_ascii_case("authorization"))
-                .then(|| req.header("Authorization").filter(filled))
+                .then(|| req.header("Authorization"))
                 .flatten()
+                .and_then(usable)
         })
     };
-    // 只读 query，绝不在中间件里消耗 HTTP body | Query only; never consumes the body
-    let raw = config
-        .token
+    // 框架写入的 Cookie 不带前缀，所以读取时也不要求 | The cookie we write has no prefix
+    let cookie_prefix = prefix.filter(|_| !config.cookie.is_write_cookie);
+    let from_cookie = || {
+        req.cookie(name)
+            .and_then(|value| usable_token(&value, cookie_prefix))
+    };
+
+    let token = &config.token;
+    token
         .read_header
-        .then(header)
+        .then(from_header)
         .flatten()
-        .or_else(|| {
-            config
-                .token
-                .read_cookie
-                .then(|| req.cookie(name).filter(filled))?
-        })
-        .or_else(|| {
-            config
-                .token
-                .read_body
-                .then(|| req.query(name).filter(filled))?
-        })?;
-    apply_token_prefix(raw.trim(), config.token.prefix.as_deref())
+        .or_else(|| token.read_cookie.then(from_cookie).flatten())
+        // 只读 query，绝不在中间件里消耗 HTTP body | Query only; never consumes the body
+        .or_else(|| token.read_body.then(|| req.query(name).and_then(usable))?)
 }
 
-/// Apply prefix rules. `None` keeps historical Bearer stripping.
-/// 应用前缀规则。`None` 保持历史上的 Bearer 剥离。
+/// 应用前缀规则，并排除不可能是 token 的值 | Apply the prefix and drop what cannot be a token
+fn usable_token(raw: &str, prefix: Option<&str>) -> Option<String> {
+    apply_token_prefix(raw.trim(), prefix).filter(|token| {
+        !token.contains(char::is_whitespace)
+            && !token.eq_ignore_ascii_case("bearer")
+            && !token.eq_ignore_ascii_case("null")
+            && !token.eq_ignore_ascii_case("undefined")
+    })
+}
+
+/// Apply prefix rules; `None` keeps historical Bearer stripping.
+/// 应用前缀规则；`None` 保持历史上的 Bearer 剥离。
+///
+/// The prefix is matched case-insensitively, as RFC 9110 requires of authentication schemes.
+/// 前缀不区分大小写，与 RFC 9110 对认证方式的要求一致。
 #[must_use]
 pub fn apply_token_prefix(raw: &str, prefix: Option<&str>) -> Option<String> {
-    if raw.is_empty() {
-        return None;
+    let token = match prefix {
+        None => strip_prefix_ignore_case(raw, "Bearer ").unwrap_or(raw),
+        Some(prefix) => strip_prefix_ignore_case(raw, prefix)?,
     }
-    match prefix {
-        None => {
-            let s = extract_bearer_or_value(raw);
-            if s.is_empty() { None } else { Some(s) }
-        }
-        Some(p) => {
-            if let Some(rest) = raw.strip_prefix(p) {
-                let rest = rest.trim();
-                if rest.is_empty() {
-                    None
-                } else {
-                    Some(rest.to_string())
-                }
-            } else {
-                None
-            }
-        }
-    }
+    .trim();
+    (!token.is_empty()).then(|| token.to_string())
+}
+
+fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, rest) = s.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
 }
 
 /// Maps + config, for WebSocket extractors that are not `SaRequest`.
@@ -85,39 +92,29 @@ pub fn read_token_from_maps(
     config: &SaTokenConfig,
 ) -> Option<String> {
     let name = config.token.name.as_str();
-    let mut raw: Option<String> = None;
-    if config.token.read_header {
-        if let Some(v) = headers.get(name).filter(|s| !s.trim().is_empty()) {
-            raw = Some(v.clone());
-        }
-        if raw.is_none()
-            && !name.eq_ignore_ascii_case("authorization")
-            && let Some(v) = headers
-                .get("Authorization")
-                .or_else(|| headers.get("authorization"))
-                .filter(|s| !s.trim().is_empty())
-        {
-            raw = Some(v.clone());
-        }
-        if raw.is_none()
-            && let Some(v) = headers
-                .get("Sec-WebSocket-Protocol")
-                .filter(|s| !s.trim().is_empty())
-        {
-            raw = Some(v.clone());
-        }
-    }
-    if raw.is_none() && config.token.read_body {
-        if let Some(v) = query.get(name).filter(|s| !s.trim().is_empty()) {
-            raw = Some(v.clone());
-        }
-        if raw.is_none()
-            && let Some(v) = query.get("token").filter(|s| !s.trim().is_empty())
-        {
-            raw = Some(v.clone());
-        }
-    }
-    apply_token_prefix(raw?.trim(), config.token.prefix.as_deref())
+    let usable = |value: &String| usable_token(value, config.token.prefix.as_deref());
+    let header = |name: &str| headers.get(name).and_then(usable);
+    let param = |name: &str| query.get(name).and_then(usable);
+
+    let from_header = || {
+        header(name)
+            .or_else(|| {
+                (!name.eq_ignore_ascii_case("authorization"))
+                    .then(|| header("Authorization").or_else(|| header("authorization")))?
+            })
+            .or_else(|| header("Sec-WebSocket-Protocol"))
+    };
+    config
+        .token
+        .read_header
+        .then(from_header)
+        .flatten()
+        .or_else(|| {
+            config
+                .token
+                .read_body
+                .then(|| param(name).or_else(|| param("token")))?
+        })
 }
 
 /// Write the token cookie when `is_write_cookie` is true.

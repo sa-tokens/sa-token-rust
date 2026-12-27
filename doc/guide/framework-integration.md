@@ -42,7 +42,7 @@ async fn me(SaTokenExtractor(token): SaTokenExtractor) -> String {
 // Also: OptionalSaTokenExtractor, LoginIdExtractor
 ```
 
-Public routes must use `PathAuthConfig::exclude`. `#[sa_ignore]` skips macro checks only — not the Layer.
+List public routes in `PathAuthConfig::exclude`, or use `#[sa_ignore("/full/route/path")]`.
 
 ## Actix-web: Middleware
 
@@ -56,6 +56,8 @@ sa-token-plugin-actix-web = "0.2.1" # enables actix-4 and memory by default
 use actix_web::{App, HttpServer, web};
 use sa_token_plugin_actix_web::*;
 
+// Create the state outside: the closure runs once per worker, and separate in-memory storages
+// would randomly answer valid tokens with 401
 HttpServer::new(move || {
     App::new()
         .app_data(web::Data::new(state.clone()))

@@ -11,9 +11,9 @@
 //! ```
 //!
 //! Web 框架中请用 `SaTokenLayer::with_path_auth` / `SaTokenMiddleware::with_path_auth`，
-//! 公开路由必须写在 `exclude` 里；`#[sa_ignore]` 不会跳过中间件。
-//! In Web apps use `with_path_auth`; public routes belong in `exclude`.
-//! `#[sa_ignore]` does not bypass the Layer.
+//! 公开路由写在 `exclude` 里，或用 `#[sa_ignore("/完整/路由/路径")]`。
+//! In Web apps use `with_path_auth`; list public routes in `exclude` or use
+//! `#[sa_ignore("/full/route/path")]`.
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 

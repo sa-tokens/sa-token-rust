@@ -518,8 +518,11 @@ impl SaTokenConfigBuilder {
         let manager = self.try_build_local()?;
         if StpUtil::try_init_manager(manager.clone()).is_err() {
             tracing::warn!(
-                "a global SaTokenManager is already installed and stays in place; use \
-                 `build_local` for additional instances"
+                "a global SaTokenManager is already installed and stays in place. If this runs once \
+                 per worker (for example inside the closure of actix `HttpServer::new`), an \
+                 in-memory storage is not shared and valid tokens are randomly rejected with 401: \
+                 build the state once outside and clone it. Use `build_local` for intentionally \
+                 separate instances"
             );
         }
         Ok(manager)

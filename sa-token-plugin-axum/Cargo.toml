@@ -16,7 +16,7 @@ sa-token-core = { workspace = true }
 sa-token-adapter = { workspace = true }
 sa-token-plugin-common = { workspace = true }
 
-axum = { version = "0.8.9", optional = true, default-features = false, features = ["json"] }
+axum = { version = "0.8.9", optional = true, default-features = false, features = ["json", "matched-path", "original-uri"] }
 tower = { version = "0.5.3", optional = true }
 
 http = { workspace = true }

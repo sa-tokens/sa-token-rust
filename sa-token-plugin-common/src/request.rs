@@ -15,8 +15,18 @@ pub trait RequestView {
     /// 原始查询串 | Raw query string
     fn raw_query(&self) -> Option<&str>;
 
-    /// 未解码的路径 | Path, still encoded
+    /// 未解码的完整路径 | The full path, still encoded
     fn raw_path(&self) -> &str;
+
+    /// 嵌套路由去掉前缀后看到的路径，未解码 | The path a nested router sees, still encoded
+    fn raw_nested_path(&self) -> Option<&str> {
+        None
+    }
+
+    /// 已匹配的完整路由，如 `/user/{id}` | The full matched route, such as `/user/{id}`
+    fn matched_route(&self) -> Option<Cow<'_, str>> {
+        None
+    }
 
     /// HTTP 方法 | HTTP method
     fn method_name(&self) -> Cow<'_, str>;
@@ -44,6 +54,19 @@ pub trait RequestView {
             .map(Cow::Borrowed)
             .or_else(|| sa_token_adapter::utils::find_query_param(self.raw_query()?, name))
     }
+}
+
+/// 从嵌套路由改写前后的路径中选出完整路径。`current` 不是 `original` 的结尾时说明路径被别的
+/// 中间件改写过，此时以实际路由所用的 `current` 为准。
+///
+/// Pick the full path out of the ones before and after a nested router rewrote it. If
+/// `current` is not the end of `original`, some other middleware rewrote the path, and the one
+/// actually routed counts.
+#[must_use]
+pub fn full_path<'a>(original: Option<&'a str>, current: &'a str) -> &'a str {
+    original
+        .filter(|original| current == "/" || original.ends_with(current))
+        .unwrap_or(current)
 }
 
 /// 为实现了 [`RequestView`] 的类型实现 `SaRequest`；方括号内是泛型参数。
@@ -86,6 +109,12 @@ macro_rules! impl_sa_request {
             }
             fn path(&self) -> ::std::borrow::Cow<'_, str> {
                 ::std::borrow::Cow::Borrowed($crate::RequestView::raw_path(self))
+            }
+            fn nested_path(&self) -> Option<::std::borrow::Cow<'_, str>> {
+                $crate::RequestView::raw_nested_path(self).map(::std::borrow::Cow::Borrowed)
+            }
+            fn route_template(&self) -> Option<::std::borrow::Cow<'_, str>> {
+                $crate::RequestView::matched_route(self)
             }
         }
     };

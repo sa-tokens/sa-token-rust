@@ -20,7 +20,6 @@ In 0.1.x a token read could rewrite TTL. Since 0.2.0 the default is off to avoid
 SaTokenConfig::builder()
     .storage(storage)
     .auto_renew(true)
-    .renew_threshold(300)
     .try_build()?;
 ```
 
@@ -35,7 +34,7 @@ SaTokenConfig::builder()
 
 ### `#[sa_ignore]` does not skip middleware
 
-Public routes must be listed in `PathAuthConfig::exclude`. The attribute only skips the macro-inserted check; it does not bypass Layer / Middleware.
+List public paths in `PathAuthConfig::exclude`. Since 0.3 `#[sa_ignore("/full/route/path")]` works as well; without a path it still does not affect middleware.
 
 ### Online users are presence
 

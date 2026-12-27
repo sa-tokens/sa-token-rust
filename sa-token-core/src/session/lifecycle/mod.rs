@@ -211,7 +211,7 @@ impl SessionLifecycle {
         if info.is_expired() {
             return Err(SaTokenError::TokenExpired);
         }
-        if info.is_freeze(info.effective_active_timeout(&self.config)) {
+        if info.is_idle_beyond(info.effective_active_timeout(&self.config)) {
             return Err(SaTokenError::TokenInactive);
         }
         Ok(())

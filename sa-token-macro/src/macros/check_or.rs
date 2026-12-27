@@ -11,7 +11,7 @@ use syn::{
     parse_macro_input,
 };
 
-use crate::utils::expand_checked_fn;
+use crate::utils::{expand_checked_fn, require_text};
 
 struct OrCheck {
     kind: syn::Ident,
@@ -39,16 +39,14 @@ impl Parse for OrAttr {
                 if kind == "disable" {
                     let service: LitStr = input.parse()?;
                     let mut level = None;
-                    if input.peek(Token![,]) {
-                        let fork = input.fork();
-                        fork.parse::<Token![,]>()?;
-                        let level_kw: syn::Ident = fork.parse()?;
-                        if level_kw == "level" {
-                            input.parse::<Token![,]>()?;
-                            input.parse::<syn::Ident>()?;
-                            input.parse::<Token![=]>()?;
-                            level = Some(input.parse()?);
-                        }
+                    let fork = input.fork();
+                    if fork.parse::<Token![,]>().is_ok()
+                        && fork.parse::<syn::Ident>().is_ok_and(|key| key == "level")
+                    {
+                        input.parse::<Token![,]>()?;
+                        input.parse::<syn::Ident>()?;
+                        input.parse::<Token![=]>()?;
+                        level = Some(input.parse()?);
                     }
                     checks.push(OrCheck {
                         kind,
@@ -57,6 +55,10 @@ impl Parse for OrAttr {
                     });
                 } else {
                     let value: LitStr = input.parse()?;
+                    // `safe` 和 `basic` 的空字符串表示默认值 | Empty means the default for these
+                    if kind != "safe" && kind != "basic" {
+                        require_text(&value, &kind.to_string())?;
+                    }
                     checks.push(OrCheck {
                         kind,
                         value,
@@ -64,7 +66,7 @@ impl Parse for OrAttr {
                     });
                 }
             }
-            if input.peek(Token![,]) {
+            if !input.is_empty() {
                 input.parse::<Token![,]>()?;
             }
         }
@@ -118,7 +120,7 @@ pub(crate) fn sa_check_or_impl(attr: TokenStream, item: TokenStream) -> TokenStr
                 }
             }
             "terminal" => quote! { #core::StpUtil::check_current_terminal(#value).await },
-            "basic" => quote! { #core::StpUtil::check_http_basic("", #value) },
+            "basic" => quote! { #core::StpUtil::check_http_basic("sa-token", #value) },
             "same_token" => quote! { #core::StpUtil::check_same_token_current().await },
             other => {
                 return syn::Error::new_spanned(

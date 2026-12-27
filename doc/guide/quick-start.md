@@ -60,7 +60,7 @@ use axum::{routing::get, Router};
 use sa_token_plugin_axum::*;
 
 #[sa_check_login]
-async fn me() -> SaTokenResult<&'static str> {
+async fn me() -> Result<&'static str, SaTokenRejection> {
     Ok("ok")
 }
 
@@ -92,7 +92,8 @@ async fn main() {
 Notes:
 
 - `SaTokenState::builder().build()` attempts `StpUtil::try_init_manager`. Missing `storage` panics.
-- Public routes must be listed in `PathAuthConfig::exclude`. `#[sa_ignore]` does **not** bypass middleware.
+- List public routes in `PathAuthConfig::exclude`, or use `#[sa_ignore("/full/route/path")]`.
+- axum handlers return `Result<T, SaTokenRejection>`; `SaTokenResult<T>` does not implement `IntoResponse`.
 - Protected handlers can keep using `#[sa_check_login]` / `#[sa_check_permission(...)]` for declarative checks.
 
 ## Login and logout

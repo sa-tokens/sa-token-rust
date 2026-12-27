@@ -43,16 +43,22 @@ pub struct TokenConfig {
     ///
     /// 语义（三段）：
     /// - `< 0`（如 `-1`）：不启用阈值，每次读取都续签 —— 兼容 0.1.x 旧行为
-    /// - `== 0`：仅当剩余时间 `<= 0`（已到期边界）才续签
-    /// - `> 0`：剩余时间 `<=` 阈值时才续签（推荐，默认 `300`）
+    /// - `== 0`（默认）：自动。剩余寿命少于一个完整窗口（`active_timeout`，否则 `timeout`）就
+    ///   续签，写入至多每分钟一次；只要闲置不满一个窗口就不会掉线
+    /// - `> 0`：剩余时间 `<=` 阈值时才续签。只有恰好在到期前这段时间内有请求才会续上，
+    ///   访问间隔大于阈值的用户会在活跃期间掉线
     ///
     /// 注意：本字段仅在 `auto_renew == true` 时生效。
     ///
     /// Renewal threshold in seconds: a renewal write happens only when the
     /// token's remaining lifetime drops below this value.
     /// - `< 0`: threshold disabled, renew on every read (0.1.x behaviour)
-    /// - `== 0`: renew only when remaining lifetime `<= 0`
-    /// - `> 0`: renew when remaining lifetime `<=` threshold (recommended; default `300`)
+    /// - `== 0` (default): automatic. Renews once less than a full window is left
+    ///   (`active_timeout`, else `timeout`), writing at most once a minute; a token idle for
+    ///   less than a window stays valid
+    /// - `> 0`: renew when remaining lifetime `<=` threshold. This needs a request in exactly
+    ///   that last stretch; users who pause for longer than the threshold are logged out even
+    ///   though they are active
     ///
     /// Only effective when `auto_renew == true`.
     pub renew_threshold: i64,
@@ -90,7 +96,7 @@ impl Default for TokenConfig {
             active_timeout: -1,
             dynamic_active_timeout: false,
             auto_renew: false,
-            renew_threshold: 300,
+            renew_threshold: 0,
             style: TokenStyle::Uuid,
             prefix: None,
             read_header: true,

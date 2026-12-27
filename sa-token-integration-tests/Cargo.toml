@@ -41,7 +41,7 @@ sa-token-plugin-gotham = { path = "../sa-token-plugin-gotham" }
 sa-token-plugin-rocket = { path = "../sa-token-plugin-rocket" }
 sa-token-plugin-warp = { path = "../sa-token-plugin-warp" }
 ntex = { version = "2.18.0", features = ["tokio"] }
-poem = { version = "3", default-features = false }
+poem = { version = "3", default-features = false, features = ["server"] }
 salvo = { version = "0.79", features = ["test"] }
 tide = { version = "0.17.0-beta.1", default-features = false }
 gotham = "0.7.4"

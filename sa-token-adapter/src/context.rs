@@ -79,9 +79,22 @@ pub trait SaRequest {
         self.get_param(name).map(Cow::Owned)
     }
 
-    /// 请求路径，不含查询串 | Request path without the query string
+    /// 完整的请求路径，不含查询串 | The full request path without the query string
     fn path(&self) -> Cow<'_, str> {
         Cow::Owned(self.get_path())
+    }
+
+    /// 嵌套路由去掉前缀后看到的路径；没有嵌套时为 `None`。
+    /// The path seen by a nested router, without its prefix; `None` when not nested.
+    fn nested_path(&self) -> Option<Cow<'_, str>> {
+        None
+    }
+
+    /// 已匹配的完整路由，如 `/user/{id}`；尚未匹配或框架不提供时为 `None`。
+    /// The full matched route, such as `/user/{id}`; `None` before routing or when the
+    /// framework does not tell.
+    fn route_template(&self) -> Option<Cow<'_, str>> {
+        None
     }
 }
 

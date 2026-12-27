@@ -63,6 +63,23 @@ VitePress mirrors: [English guide](doc/guide/migration-0.2.md) · [中文指南]
 - The `*RequestSnapshot` and `*CapturedRequest` types are gone, Warp rejections are all `SaTokenRejection`, and Rocket's `AuthError` is a struct with `reason()`.
 - Custom `SaRequest` implementations keep working; overriding the new `header`, `cookie`, `query` and `path` saves allocations.
 
+### Path rules and `#[sa_ignore]`
+
+- **Review your rules: some that never matched now take effect.** `/api/**/x`, `/{id}`, `/pl*` and rules without a leading `/` used to be plain text. In `include` they now protect more; in `exclude` they **let more through**.
+- Inside `nest` of axum and poem, rules match the full path as well as the one without the prefix.
+- `#[sa_ignore("/full/route/path")]` exempts a route from path rules. Without a path it triggers a compiler warning.
+- `#[sa_ignore]` with `#[sa_check_*]` is now a compile error in either order.
+- Mistakes that used to be ignored are compile errors: arguments to `#[sa_check_login]` and `#[sa_check_same_token]`, unknown fields of `#[sa_check_disable]`, blank permissions and roles, and a Basic account without `:`.
+- `#[sa_check_permission(value = "..", or_role = "..")]` answers 503 instead of 403 when storage fails; when both are missing the error is `PermissionDeniedDetail`, no longer `RoleDenied`.
+- New: `SaTokenLayer::protect` and `SaTokenRejection` for axum, `PathAuthConfig::allow_cors_preflight`.
+
+### Valid tokens answered with 401
+
+- `renew_threshold` now defaults to `0`: renew automatically once less than a full window is left, at most one write a minute. The old default of `300` only renewed in the last five minutes. Remove an explicit `300`.
+- A token is no longer frozen before `active_timeout` has passed. It may stay valid for up to a tenth of the limit longer, at most one minute.
+- `Basic` credentials, an empty `Bearer`, `null` and `undefined` no longer hide a valid cookie or query parameter. `Bearer` and `token_prefix` are case-insensitive. With `is_write_cookie(true)` the cookie is read without the prefix. Values containing whitespace are no longer taken for a token.
+- Debug logs state why a request was rejected, and a second global `build()` explains the per-worker mistake.
+
 ### Online users
 
 - A kick-out pushes one message per revoked login.
@@ -132,7 +149,6 @@ Previously a token read could rewrite TTL. Since 0.2.0 the default is off to avo
 SaTokenConfig::builder()
     .storage(storage)
     .auto_renew(true)
-    .renew_threshold(300)
     .try_build()?;
 ```
 
@@ -147,7 +163,7 @@ These flags now actually control token extraction in framework adapters via `tok
 
 ### 1.4 `#[sa_ignore]` does **not** skip middleware
 
-Path allow-lists belong in `PathAuthConfig::exclude`. The attribute only skips the **macro-inserted** check.
+Path allow-lists belong in `PathAuthConfig::exclude`. Since 0.3 `#[sa_ignore("/full/route/path")]` works as well; without a path it still does not affect middleware.
 
 ### 1.5 Online users are presence, not “has a token”
 
@@ -272,7 +288,7 @@ Do not use the database backend for nonce one-shot consume, online indexes, or m
 3. Switch `StpUtil::init_manager` → `try_init_manager`.
 4. Handle `TokenGenerator` / `OnlineManager` / JWT `Result`.
 5. Set `auto_renew(true)` only if you need 0.1.x renewal.
-6. Move public routes from `#[sa_ignore]` assumptions to `PathAuthConfig::exclude`.
+6. List public routes in `PathAuthConfig::exclude`, or write `#[sa_ignore("/full/route/path")]` (since 0.3).
 7. If you need Bearer / custom prefixes or cookie writes, configure `token_prefix` / `is_write_cookie` explicitly.
 8. Re-read OAuth2 client registration (hash secrets, PKCE) and SSO ticket consume.
 9. Replace any `put_stp_logic` usage with `SaLogic::new` / `StpUtil::stp_logic` (old APIs are deprecated no-ops).
@@ -341,6 +357,23 @@ Do not use the database backend for nonce one-shot consume, online indexes, or m
 - `SaTokenState.manager` 的类型由 `Arc<SaTokenManager>` 改为 `SaTokenManager`，克隆只增加一次引用计数。中间件结构体不再公开 `state`、`path_config` 字段。
 - 各插件的 `*RequestSnapshot`、`*CapturedRequest` 类型已删除；Warp 的拒绝类型统一为 `SaTokenRejection`；Rocket 的 `AuthError` 改为结构体，用 `reason()` 取原因。
 - 自定义的 `SaRequest` 实现无需修改，覆盖新增的 `header`、`cookie`、`query`、`path` 可以减少分配。
+
+### 路径规则与 `#[sa_ignore]`
+
+- **请核对现有规则：以前从不匹配的写法现在会生效。** `/api/**/x`、`/{id}`、`/pl*` 和漏写开头 `/` 的规则以前只当普通文字。写在 `include` 里会多保护一些路径，写在 `exclude` 里会**多放行**一些路径。
+- 在 axum、poem 的 `nest` 内层，规则既匹配完整路径，也匹配去掉前缀后的路径。
+- `#[sa_ignore("/完整/路由/路径")]` 让路由不受路径规则限制。不写路径时编译会有警告。
+- `#[sa_ignore]` 与 `#[sa_check_*]` 叠用，无论先后顺序都会编译报错。
+- 以前被悄悄忽略的写法现在编译报错：给 `#[sa_check_login]`、`#[sa_check_same_token]` 传参数，`#[sa_check_disable]` 的未知字段，空白的权限名和角色名，不含 `:` 的 Basic 账号。
+- `#[sa_check_permission(value = "..", or_role = "..")]` 在存储故障时返回 503 而不是 403；两者都不满足时错误为 `PermissionDeniedDetail`，不再是 `RoleDenied`。
+- 新增：axum 的 `SaTokenLayer::protect` 和 `SaTokenRejection`，以及 `PathAuthConfig::allow_cors_preflight`。
+
+### 有效 token 被误判为 401
+
+- `renew_threshold` 默认值改为 `0`：剩余寿命不足一个完整窗口就自动续期，至多每分钟写一次。原来的默认值 `300` 只在最后五分钟内续期。显式写了 `300` 的请删掉。
+- token 不再会在 `active_timeout` 到达之前被冻结。相应地，它可能多有效一小段时间，为上限的十分之一，最多一分钟。
+- `Basic` 凭证、空的 `Bearer`、`null` 和 `undefined` 不再挡住有效的 Cookie 或查询参数。`Bearer` 和 `token_prefix` 不区分大小写。开启 `is_write_cookie(true)` 时，读取 Cookie 不要求前缀。含空白字符的值不再当作 token。
+- debug 日志会写明拒绝原因；第二次全局 `build()` 时，日志会说明每个 worker 各建一份的问题。
 
 ### 在线用户
 
@@ -411,7 +444,6 @@ Do not use the database backend for nonce one-shot consume, online indexes, or m
 SaTokenConfig::builder()
     .storage(storage)
     .auto_renew(true)
-    .renew_threshold(300)
     .try_build()?;
 ```
 
@@ -551,7 +583,7 @@ SSO 的 API 请求签名在 `sso/sign.rs`（`RequestSign`）。
 3. `StpUtil::init_manager` → `try_init_manager`。
 4. 处理 `TokenGenerator` / `OnlineManager` / JWT 的 `Result`。
 5. 仅在需要 0.1.x 续期时设 `auto_renew(true)`。
-6. 公开路由从「以为 `#[sa_ignore]` 能放行」改为 `PathAuthConfig::exclude`。
+6. 公开路由写进 `PathAuthConfig::exclude`，或写 `#[sa_ignore("/完整/路由/路径")]`（0.3 起）。
 7. 需要 Bearer / 自定义前缀或写 Cookie 时，显式配置 `token_prefix` / `is_write_cookie`。
 8. 重读 OAuth2 客户端注册（哈希密钥、PKCE）与 SSO 票据消费。
 9. 任何 `put_stp_logic` 用法改为 `SaLogic::new` / `StpUtil::stp_logic`（旧 API 为废弃空操作）。

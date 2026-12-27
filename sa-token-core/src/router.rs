@@ -6,6 +6,9 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+mod ignore;
+mod pattern;
+
 use sa_token_adapter::context::SaRequest;
 
 use crate::config::SaTokenConfig;
@@ -15,6 +18,9 @@ use crate::error::SaTokenResult;
 use crate::manager::SaTokenManager;
 use crate::token::{TokenInfo, TokenValue};
 use crate::token_io;
+
+pub use ignore::{IgnoredRoute, ignored_routes};
+use pattern::PathPattern;
 
 type LoginIdValidator = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
@@ -26,11 +32,17 @@ type LoginIdValidator = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// - `pattern`: The pattern to match against
 ///
 /// # Patterns Supported
-/// - `/**`: Match all paths
+/// - `/**` or `**`: Match all paths
 /// - `/api/**`: Match `/api` and everything below it, by path segment: `/apixyz` does not match
 /// - `/api/*`: Match single-level paths under `/api/`
+/// - `/api/**/user/**`: `**` in the middle stands for any number of segments, including none
+/// - `/user/{id}` (also `:id`, `<id>`): One segment; `{*rest}` takes the whole rest
+/// - `/pl*`: `*` inside a segment, never crossing a `/`
 /// - `*.html`: Match paths ending with `.html`
 /// - `/exact`: Exact match
+///
+/// A missing leading `/` is added: `api/**` means `/api/**`.
+/// 漏写的开头 `/` 会自动补上：`api/**` 等同于 `/api/**`。
 ///
 /// # Examples
 /// ```
@@ -39,71 +51,11 @@ type LoginIdValidator = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// assert!(match_path("/api/user", "/api/*"));
 /// assert!(!match_path("/api/user/profile", "/api/*"));
 /// assert!(!match_path("/apixyz", "/api/**"));
+/// assert!(match_path("/api/1/user/login", "/api/**/user/**"));
 /// ```
 #[must_use]
 pub fn match_path(path: &str, pattern: &str) -> bool {
     PathPattern::parse(pattern).matches(path)
-}
-
-/// 预先解析的路径模式，匹配时不分配内存。
-/// A pre-parsed path pattern; matching never allocates.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum PathPattern<'a> {
-    /// `/**`
-    All,
-    /// `/api/**` → `/api`
-    Subtree(Cow<'a, str>),
-    /// `*.html` → `.html`
-    Suffix(Cow<'a, str>),
-    /// `/api/*` → `/api`
-    Children(Cow<'a, str>),
-    Exact(Cow<'a, str>),
-}
-
-impl<'a> PathPattern<'a> {
-    fn parse(pattern: &'a str) -> Self {
-        if pattern == "/**" {
-            Self::All
-        } else if let Some(prefix) = pattern.strip_suffix("/**") {
-            Self::Subtree(Cow::Borrowed(prefix))
-        } else if let Some(suffix) = pattern.strip_prefix('*') {
-            Self::Suffix(Cow::Borrowed(suffix))
-        } else if let Some(prefix) = pattern.strip_suffix("/*") {
-            Self::Children(Cow::Borrowed(prefix))
-        } else {
-            Self::Exact(Cow::Borrowed(pattern))
-        }
-    }
-
-    fn into_owned(self) -> PathPattern<'static> {
-        let own = |s: Cow<'a, str>| Cow::Owned(s.into_owned());
-        match self {
-            Self::All => PathPattern::All,
-            Self::Subtree(s) => PathPattern::Subtree(own(s)),
-            Self::Suffix(s) => PathPattern::Suffix(own(s)),
-            Self::Children(s) => PathPattern::Children(own(s)),
-            Self::Exact(s) => PathPattern::Exact(own(s)),
-        }
-    }
-
-    fn matches(&self, path: &str) -> bool {
-        // 前缀之后必须是路径边界，否则 `/public/**` 会放行 `/public-admin`。
-        // The prefix must end at a segment boundary, or `/public/**` would also
-        // cover `/public-admin`.
-        let below = |prefix: &str| {
-            path.strip_prefix(prefix)
-                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-        match self {
-            Self::All => true,
-            Self::Subtree(prefix) => below(prefix).is_some(),
-            Self::Suffix(suffix) => path.ends_with(suffix.as_ref()),
-            Self::Children(prefix) => {
-                below(prefix).is_some_and(|rest| !rest.trim_start_matches('/').contains('/'))
-            }
-            Self::Exact(exact) => path == exact,
-        }
-    }
 }
 
 /// 规范化请求路径：解码百分号编码、合并重复斜杠、去掉末尾斜杠。
@@ -183,6 +135,8 @@ pub struct PathAuthConfig {
     /// `true`=兼容旧行为；`false`=纯公开，完全跳过存储。
     /// Whether exclude paths still soft-validate a token (default `true`).
     check_token_on_exclude: bool,
+    /// 放行 CORS 预检请求 | Let CORS preflight requests pass
+    allow_cors_preflight: bool,
 }
 
 impl std::fmt::Debug for PathAuthConfig {
@@ -201,6 +155,7 @@ impl PathAuthConfig {
             exclude: Vec::new(),
             validator: None,
             check_token_on_exclude: true,
+            allow_cors_preflight: false,
         }
     }
 
@@ -241,11 +196,40 @@ impl PathAuthConfig {
         self
     }
 
+    /// 是否放行 CORS 预检请求，默认不放行。
+    ///
+    /// 浏览器的预检请求从不携带 token。CORS 中间件在鉴权中间件**外层**时，它会先应答预检，
+    /// 不需要打开此项；在内层时打开它，预检才能到达 CORS 中间件。
+    ///
+    /// 只有带 `Origin` 和 `Access-Control-Request-Method` 头的 `OPTIONS` 请求会放行。任何人都能
+    /// 伪造这样的请求，所以不要让接受所有方法的处理函数（如 axum 的 `any`）处理 `OPTIONS`。
+    ///
+    /// Whether CORS preflight requests pass; off by default. Browsers never send a token with
+    /// them. A CORS middleware *outside* the authentication answers them first and needs no
+    /// setting; turn this on when it is inside. Only `OPTIONS` requests with `Origin` and
+    /// `Access-Control-Request-Method` pass. Anyone can forge those, so do not serve `OPTIONS`
+    /// with a handler that accepts every method, such as `any` in axum.
+    #[must_use]
+    pub fn allow_cors_preflight(mut self, enabled: bool) -> Self {
+        self.allow_cors_preflight = enabled;
+        self
+    }
+
     fn compile(patterns: &[String]) -> Vec<PathPattern<'static>> {
-        patterns
-            .iter()
-            .map(|p| PathPattern::parse(p).into_owned())
-            .collect()
+        let mut compiled = Vec::with_capacity(patterns.len());
+        for pattern in patterns {
+            if let Some(reason) = pattern::problem(pattern) {
+                tracing::warn!(%pattern, reason, "this path rule will not work as intended");
+            }
+            compiled.push(PathPattern::parse(pattern).into_owned());
+            // 匹配前会去掉请求路径末尾的斜杠，所以规则也要有不带斜杠的形式。
+            // Request paths lose their trailing slash before matching, so the rule needs a
+            // form without it as well.
+            if let Some(bare) = pattern.strip_suffix('/').filter(|bare| !bare.is_empty()) {
+                compiled.push(PathPattern::parse(bare).into_owned());
+            }
+        }
+        compiled
     }
 
     /// Check if a path requires authentication
@@ -259,14 +243,44 @@ impl PathAuthConfig {
     /// cannot be normalised requires authentication whenever include is configured.
     #[must_use]
     pub fn check(&self, path: &str) -> bool {
+        self.check_nested(path, None)
+    }
+
+    /// 判断一个请求是否需要登录。除 [`check`](Self::check) 的规则外，还处理嵌套路由、
+    /// `#[sa_ignore]` 登记的路由和 CORS 预检。中间件用的就是它。
+    ///
+    /// Whether a request requires a login. On top of [`check`](Self::check) it handles nested
+    /// routers, routes registered by `#[sa_ignore]` and CORS preflights. This is what the
+    /// middlewares use.
+    #[must_use]
+    pub fn check_request<R: SaRequest>(&self, req: &R) -> bool {
+        self.check_nested(&req.path(), req.nested_path().as_deref())
+            && !ignore::is_ignored(req)
+            && !(self.allow_cors_preflight && is_cors_preflight(req))
+    }
+
+    /// `nested` 是嵌套路由去掉前缀后的路径。规则写完整路径或嵌套内的路径都有效。
+    /// `nested` is the path a nested router sees without its prefix. Rules may be written
+    /// against either.
+    fn check_nested(&self, path: &str, nested: Option<&str>) -> bool {
         let Some(normalized) = normalize_path(path) else {
             return !self.include.is_empty();
         };
+        let nested = nested.and_then(|raw| Some((normalize_path(raw)?, raw)));
         let hit = |patterns: &[PathPattern<'_>], p: &str| patterns.iter().any(|m| m.matches(p));
-        let raw_differs = normalized != path;
-
-        let included = hit(&self.include, &normalized) || (raw_differs && hit(&self.include, path));
-        included && !(hit(&self.exclude, &normalized) && (!raw_differs || hit(&self.exclude, path)))
+        let included = |normalized: &str, raw: &str| {
+            hit(&self.include, normalized) || (normalized != raw && hit(&self.include, raw))
+        };
+        let excluded = |normalized: &str, raw: &str| {
+            hit(&self.exclude, normalized) && (normalized == raw || hit(&self.exclude, raw))
+        };
+        let nested_is = |check: &dyn Fn(&str, &str) -> bool| {
+            nested
+                .as_ref()
+                .is_some_and(|(normalized, raw)| check(normalized, raw))
+        };
+        (included(&normalized, path) || nested_is(&included))
+            && !(excluded(&normalized, path) || nested_is(&excluded))
     }
 
     /// Validate a login ID using the configured validator
@@ -275,6 +289,12 @@ impl PathAuthConfig {
     pub fn validate_login_id(&self, login_id: &str) -> bool {
         self.validator.as_ref().is_none_or(|v| v(login_id))
     }
+}
+
+fn is_cors_preflight<R: SaRequest>(req: &R) -> bool {
+    req.get_method().eq_ignore_ascii_case("OPTIONS")
+        && req.header("origin").is_some()
+        && req.header("access-control-request-method").is_some()
 }
 
 impl Default for PathAuthConfig {
@@ -342,6 +362,8 @@ pub struct PendingAuth {
     need_auth: bool,
     validate_now: bool,
     validator: Option<LoginIdValidator>,
+    /// 仅在开启 debug 日志时记录的请求行 | The request line, kept only for debug logs
+    request_line: Option<String>,
 }
 
 impl std::fmt::Debug for PendingAuth {
@@ -366,7 +388,7 @@ impl PendingAuth {
         path_config: Option<&PathAuthConfig>,
     ) -> Self {
         let config = manager.config();
-        let need_auth = path_config.is_some_and(|rules| rules.check(&req.path()));
+        let need_auth = path_config.is_some_and(|rules| rules.check_request(req));
         Self {
             token: extract_token_from(req, config).map(TokenValue::new),
             meta: RequestAuthMeta::from_request(req, &config.guard.same_token_header),
@@ -376,6 +398,8 @@ impl PendingAuth {
                 .filter(|_| need_auth)
                 .and_then(|rules| rules.validator.clone()),
             manager: manager.clone(),
+            request_line: (need_auth && tracing::enabled!(tracing::Level::DEBUG))
+                .then(|| format!("{} {}", req.get_method(), req.path())),
         }
     }
 
@@ -402,6 +426,9 @@ impl PendingAuth {
                     }),
             ),
         };
+        if let (Some(request), Some(Err(reason))) = (&self.request_line, &outcome) {
+            tracing::debug!(%request, ?reason, "a path rule rejects the request");
+        }
         let auth = AuthResult {
             need_auth: self.need_auth,
             token: self.token.clone(),

@@ -39,6 +39,10 @@ impl RequestView for ActixRequestAdapter<'_> {
         self.request.path()
     }
 
+    fn matched_route(&self) -> Option<Cow<'_, str>> {
+        self.request.match_pattern().map(Cow::Owned)
+    }
+
     fn method_name(&self) -> Cow<'_, str> {
         Cow::Borrowed(self.request.method().as_str())
     }

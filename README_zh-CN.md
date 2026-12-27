@@ -136,7 +136,7 @@ sa-token-rust/
 - `#[sa_check_role("admin")]`: 检查角色
 - `#[sa_check_permissions_and(...)]`: 检查多个权限（AND）
 - `#[sa_check_permissions_or(...)]`: 检查多个权限（OR）
-- `#[sa_ignore]`: 跳过认证
+- `#[sa_ignore("/完整/路由/路径")]`: 该路由免登录，不受 `PathAuthConfig` 限制
 
 ### 4. **Web 框架插件**
 支持的框架：Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
@@ -855,6 +855,7 @@ warp::serve(routes)
 - [StpUtil API 参考](doc/zh/guide/stp-util.md) - StpUtil 工具类完整指南
 - [权限匹配规则](doc/zh/guide/permission-matching.md) - 权限检查工作原理
 - [路径鉴权](doc/zh/guide/path-auth.md) - 配置基于路径的鉴权
+- [项目方案](docs/PROJECT_PLAN_zh-CN.md) - 目标、结构、关键规则与后续计划
 - [架构方案](docs/ARCHITECTURE_REFACTOR_zh-CN.md) - 设计、不变量与稳定性约定
 - [快速开始指南](doc/zh/guide/quick-start.md) - 快速入门
 

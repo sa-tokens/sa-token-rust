@@ -20,7 +20,6 @@
 SaTokenConfig::builder()
     .storage(storage)
     .auto_renew(true)
-    .renew_threshold(300)
     .try_build()?;
 ```
 
@@ -35,7 +34,7 @@ SaTokenConfig::builder()
 
 ### `#[sa_ignore]` 不跳过中间件
 
-公开路径必须写入 `PathAuthConfig::exclude`。该属性只跳过宏插入的校验，不会绕过 Layer / Middleware。
+公开路径写入 `PathAuthConfig::exclude`。0.3 起也可以写 `#[sa_ignore("/完整/路由/路径")]`；不写路径时仍不影响中间件。
 
 ### 在线用户是 presence
 

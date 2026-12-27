@@ -60,7 +60,7 @@ use axum::{routing::get, Router};
 use sa_token_plugin_axum::*;
 
 #[sa_check_login]
-async fn me() -> SaTokenResult<&'static str> {
+async fn me() -> Result<&'static str, SaTokenRejection> {
     Ok("ok")
 }
 
@@ -92,7 +92,8 @@ async fn main() {
 要点：
 
 - `SaTokenState::builder().build()` 会尝试 `StpUtil::try_init_manager`。未设置 `storage` 时会 panic。
-- 公开路径必须写进 `PathAuthConfig::exclude`。`#[sa_ignore]` **不会**放行中间件。
+- 公开路径写进 `PathAuthConfig::exclude`，或用 `#[sa_ignore("/完整/路由/路径")]`。
+- axum 的处理函数返回 `Result<T, SaTokenRejection>`；`SaTokenResult<T>` 没有实现 `IntoResponse`，不能直接返回。
 - 受保护路由可继续用 `#[sa_check_login]` / `#[sa_check_permission(...)]` 做声明式校验。
 
 ## 登录与登出

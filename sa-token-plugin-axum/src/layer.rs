@@ -1,10 +1,14 @@
 //! Tower 中间件 | Tower middleware
 
+use std::convert::Infallible;
 use std::mem;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
+use axum::Router;
+use axum::body::Body;
+use axum::routing::IntoMakeService;
 use http::{Request, Response};
 use sa_token_core::{PathAuthConfig, SaTokenContext};
 use sa_token_plugin_common::{
@@ -45,6 +49,74 @@ impl SaTokenLayer {
         Self {
             guard: RequestGuard::with_path_auth(state, config),
         }
+    }
+}
+
+impl SaTokenLayer {
+    /// 保护整个应用，与路由的注册顺序无关。
+    ///
+    /// axum 的 `Router::layer` 只对**之前**注册的路由生效，之后添加的路由不经过鉴权，也没有
+    /// 任何提示。这里包住整个 `Router`，返回值不能再添加路由，从而避免遗漏。
+    ///
+    /// Protect a whole application whatever the order of its routes. `Router::layer` in axum
+    /// only covers routes added *before* it and silently leaves later ones unprotected. This
+    /// wraps the finished `Router`; no route can be added to the result.
+    ///
+    /// ```rust,no_run
+    /// # use std::sync::Arc;
+    /// # use axum::{Router, routing::get};
+    /// # use sa_token_plugin_axum::*;
+    /// # async fn run() -> std::io::Result<()> {
+    /// # let state = SaTokenState::builder().storage(Arc::new(MemoryStorage::new())).build();
+    /// let rules = PathAuthConfig::new().include(vec!["/api/**".into()]);
+    /// let app = Router::new().route("/api/me", get(|| async { "me" }));
+    /// let app = SaTokenLayer::with_path_auth(state, rules).protect(app);
+    /// axum::serve(
+    ///     tokio::net::TcpListener::bind("127.0.0.1:3000").await?,
+    ///     app.into_make_service(),
+    /// )
+    /// .await
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn protect(self, router: Router) -> ProtectedRouter {
+        // 用 `Router::layer` 而不是包在外面：中间件要在路由匹配之后运行，才知道命中了哪条路由，
+        // 否则 `#[sa_ignore("/user/{id}")]` 会连带放行 `/user/admin`。
+        // `Router::layer` rather than wrapping from outside: the middleware must run after
+        // routing to know the matched route, or `#[sa_ignore("/user/{id}")]` would exempt
+        // `/user/admin` too.
+        ProtectedRouter {
+            router: router.layer(self),
+        }
+    }
+}
+
+/// [`SaTokenLayer::protect`] 的结果，不能再添加路由。
+/// The result of [`SaTokenLayer::protect`]; no route can be added to it.
+#[derive(Debug, Clone)]
+pub struct ProtectedRouter {
+    router: Router,
+}
+
+impl ProtectedRouter {
+    /// 转为 `axum::serve` 接受的类型 | Convert into what `axum::serve` accepts
+    #[must_use]
+    pub fn into_make_service(self) -> IntoMakeService<Router> {
+        self.router.into_make_service()
+    }
+}
+
+impl Service<Request<Body>> for ProtectedRouter {
+    type Response = Response<Body>;
+    type Error = Infallible;
+    type Future = <Router as Service<Request<Body>>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        <Router as Service<Request<Body>>>::poll_ready(&mut self.router, cx)
+    }
+
+    fn call(&mut self, request: Request<Body>) -> Self::Future {
+        self.router.call(request)
     }
 }
 

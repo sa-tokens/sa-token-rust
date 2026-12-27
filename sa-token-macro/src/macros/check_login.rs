@@ -9,9 +9,12 @@
 use proc_macro::TokenStream;
 use syn::{ItemFn, parse_macro_input};
 
-use crate::utils::{check_login_async_tokens, expand_checked_fn};
+use crate::utils::{check_login_async_tokens, expand_checked_fn, reject_arguments};
 
-pub(crate) fn sa_check_login_impl(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub(crate) fn sa_check_login_impl(attr: &TokenStream, item: TokenStream) -> TokenStream {
+    if let Some(error) = reject_arguments(attr, "sa_check_login") {
+        return error;
+    }
     let input = parse_macro_input!(item as ItemFn);
     let auth_check = check_login_async_tokens();
     expand_checked_fn(&input, auth_check)

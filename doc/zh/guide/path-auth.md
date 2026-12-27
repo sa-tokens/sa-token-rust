@@ -2,7 +2,7 @@
 
 [English](/guide/path-auth.md) | 中文
 
-HTTP / gRPC 中间件通过 `PathAuthConfig` 决定「哪些路径必须登录」。公开接口请用 `exclude`，**不要**指望 `#[sa_ignore]`（它只跳过宏检查）。
+HTTP / gRPC 中间件通过 `PathAuthConfig` 决定「哪些路径必须登录」。公开接口写进 `exclude`，或在处理函数上写 `#[sa_ignore("/完整/路由/路径")]`。
 
 ## 何时使用
 
@@ -37,8 +37,13 @@ let config = PathAuthConfig::new()
 | `/**` | 全部路径 |
 | `/api/**` | `/api` 本身及其下所有层级，**不**匹配 `/apixyz` |
 | `/api/*` | `/api` 下仅一层（`/api/user` 命中，`/api/a/b` 不命中） |
+| `/api/**/user/**` | 中间的 `**` 代表任意多段，也可以是零段：`/api/1/user/login`、`/api/user` 都命中 |
+| `/user/{id}` | 恰好一段，也可写作 `:id`、`<id>`；`{*rest}` 匹配余下的全部 |
+| `/pl*` | 段内通配，不跨越 `/` |
 | `*.html` | 以 `.html` 结尾 |
 | `/exact` | 精确匹配 |
+
+漏写开头的 `/` 会自动补上。空规则、带 HTTP 方法、写成完整 URL 或花括号不成对的规则无法按预期匹配，构建时会打印警告日志。
 
 匹配前会规范化请求路径：解码百分号编码、合并重复斜杠、去掉末尾斜杠。规则有歧义时一律偏向鉴权：
 
@@ -48,6 +53,28 @@ let config = PathAuthConfig::new()
 ::: warning 0.2.2 行为变化
 此前 `/api/**` 按字符串前缀匹配，会连带命中 `/apixyz`、`/api-admin`。如果你依赖这一点来保护这些路径，升级后它们**不再受保护**，请单独加入 `include`。反过来，`exclude("/public/**")` 也不再放行 `/public-admin`。
 :::
+
+## 嵌套路由
+
+Layer 放在 axum `nest`、poem `nest` 的内层时，规则写**完整路径**（`/api/user/**`）或**去掉前缀后的路径**（`/user/**`）都有效。Actix、Salvo、Ntex、Gotham、Rocket、Warp、Tonic 本来就使用完整路径。
+
+::: warning Tide
+Tide 的 `nest` 不保留完整路径，内层中间件只能看到去掉前缀后的路径。请把中间件放在最外层的应用上。
+:::
+
+## axum：先注册路由，再加 Layer
+
+axum 的 `Router::layer` 只对**之前**注册的路由生效，之后添加的路由不经过鉴权，也没有提示。用 `protect` 包住整个应用可以避免遗漏，它的返回值不能再添加路由：
+
+```rust
+let app = Router::new().route("/api/me", get(me));
+let app = SaTokenLayer::with_path_auth(state, rules).protect(app);
+axum::serve(listener, app.into_make_service()).await?;
+```
+
+## CORS 预检请求
+
+浏览器的预检请求（`OPTIONS`）从不携带 token。把 CORS 中间件放在鉴权中间件**外层**即可。只能放在内层时，用 `.allow_cors_preflight(true)` 放行预检；此时不要让接受所有方法的处理函数（如 axum 的 `any`）处理 `OPTIONS`，因为任何人都能伪造预检请求。
 
 ## run_auth_flow
 
@@ -123,18 +150,30 @@ App::new().wrap(SaTokenMiddleware::with_path_auth(
 | 机制 | 作用 | 不做什么 |
 |------|------|----------|
 | `SaTokenLayer::with_path_auth` / `SaTokenMiddleware::with_path_auth` | 路径级登录门禁；写上下文 | 不检查权限字符串 |
-| `#[sa_check_login]` / `#[sa_check_permission]` | 处理器内细粒度检查 | **不**放行中间件 |
-| `#[sa_ignore]` | 本函数不插入宏检查 | **不**跳过 Layer |
+| `#[sa_check_login]` / `#[sa_check_permission]` | 处理器内细粒度检查，`exclude` 的路径上同样执行 | **不**放行中间件 |
+| `#[sa_ignore("/完整/路由/路径")]` | 让这条路由不受路径规则限制 | 不影响 `SaCheckLogin…` 等单独的中间件 |
 
 仅构造 `SaTokenLayer::new(state)`（无 path config）时：有 token 则填充上下文，匿名请求默认放行——适合「路由自己用宏保护」的模式。
 
 ## 陷阱
 
 1. 忘记 `exclude` 登录接口 → 客户端永远 401。
-2. 只加 `#[sa_ignore]` 却未 `exclude` → 中间件仍拒绝。
+2. `#[sa_ignore]` 不写路径 → 中间件仍拒绝，编译时有警告。
 3. `include` 为空 → 任何路径都不会 `need_auth`（等于关掉路径强制登录）。
 4. exclude 默认软登录仍会打存储；Redis 抖动时可能 HTTP 200 但 `login_id` 为空——公开接口请 `check_token_on_exclude(false)`，或业务把无 login_id 当匿名默认值。
 5. 前端切勿把 503 当登出清会话；503 应静默重试，真 401 再清登录态。
+
+## 有效 token 却返回 401
+
+打开 debug 日志（`RUST_LOG=sa_token_core=debug`），每次拒绝都会记录请求和原因。常见原因：
+
+| 现象 | 原因与处理 |
+|------|------|
+| 多个 worker 或多个实例，随机 401 | 用了 `MemoryStorage`，各自一份数据。Actix / Ntex 要在 `HttpServer::new` 的闭包**外**创建 state 再克隆；多实例部署用 Redis |
+| 只有跨域的浏览器请求 401 | 预检请求被拦截，见上文 |
+| 一段时间不操作后 401 | 超过 `active_timeout`；或固定的 `renew_threshold` 太小，改用默认值 `0` |
+| 并行请求中有几个 401 | 某个请求刷新了 token，旧 token 立即失效。前端应等刷新完成后重发其余请求 |
+| 换设备登录后 401 | `is_concurrent(false)` 会顶掉旧登录 |
 
 ## 相关链接
 

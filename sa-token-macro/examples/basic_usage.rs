@@ -2,10 +2,8 @@
 //
 //! sa-token-macro 基础使用示例
 //!
-//! In a Web app, public routes must use `PathAuthConfig::exclude`.
-//! `#[sa_ignore]` only skips macro-inserted `StpUtil` checks — it does not skip middleware.
-//! 在 Web 应用中，公开路由请用 `PathAuthConfig::exclude`。
-//! `#[sa_ignore]` 只跳过宏插入的 `StpUtil` 检查，不会跳过中间件。
+//! `#[sa_ignore("/full/route/path")]` exempts a route from the path rules of the middleware.
+//! `#[sa_ignore("/完整/路由/路径")]` 让路由不受中间件的路径规则限制。
 
 #![allow(
     clippy::print_stdout,
@@ -114,14 +112,15 @@ async fn read_or_admin() -> SaTokenResult<String> {
     Ok("Read or admin role".to_string())
 }
 
-// ============ #[sa_ignore] 示例（无 HTTP 层时可保留；Web 公开路径请用 exclude）============
+// ============ #[sa_ignore]：写完整路由路径，中间件的路径规则随之放行 ============
+// ============ #[sa_ignore]: the full route path lifts the path rules of the middleware ====
 
-#[sa_ignore]
+#[sa_ignore("/public/api")]
 async fn public_api() -> String {
     "Public API - no authentication required".to_string()
 }
 
-#[sa_ignore]
+#[sa_ignore("/health", method = "GET")]
 async fn health_check() -> String {
     "OK - health check doesn't need auth".to_string()
 }
@@ -163,8 +162,8 @@ impl ApiController {
 struct UserController;
 
 impl UserController {
-    // 公开接口
-    #[sa_ignore]
+    // 公开接口 | A public route
+    #[sa_ignore("/user/register", method = "POST")]
     async fn register(username: String) -> String {
         format!("Register user: {username} - public")
     }

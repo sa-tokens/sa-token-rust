@@ -14,7 +14,7 @@ Login, logout, kick-out, and replace flows are orchestrated by `AuthService`. Ap
 
 Permissions and roles go through `AuthzService`. Use `has_permission` / `check_role` in code, or attach macros such as `#[sa_check_permission("user:add")]`. Wildcard vs exact matching is covered in [Permissions and macros](/guide/permission-matching.md).
 
-Path-level middleware auth uses `PathAuthConfig`. Public routes must be listed in `exclude`. `#[sa_ignore]` only skips macro-inserted checks; it does **not** bypass the Layer or middleware. See [Path auth](/guide/path-auth.md).
+Path-level middleware auth uses `PathAuthConfig`. List public routes in `exclude`, or use `#[sa_ignore("/full/route/path")]`. See [Path auth](/guide/path-auth.md).
 
 Memory, Redis, and Database backends go through `SaTokenDao`. Switch backends with plugin Cargo features; key layout is owned by `SaKeys`. Payload encoding defaults to JSON via pluggable `SaSerializer` / `SharedSerializer` (optional `fory` binary — see [Storage](/guide/storage.md)). Token read/write goes through core `token_io` (`read_token` / `write_token_cookie`), shared by all framework adapters.
 

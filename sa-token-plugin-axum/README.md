@@ -23,7 +23,7 @@ async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
 }
 
 #[sa_check_permission("user:delete")]
-async fn delete_user() -> SaTokenResult<&'static str> {
+async fn delete_user() -> Result<&'static str, SaTokenRejection> {
     Ok("deleted")
 }
 
@@ -37,6 +37,7 @@ async fn main() -> std::io::Result<()> {
     let app: Router = Router::new()
         .route("/login", get(login))
         .route("/me", get(me))
+        .route("/user/delete", get(delete_user))
         .layer(SaTokenLayer::new(state.clone()))
         .with_state(state);
     axum::serve(tokio::net::TcpListener::bind("127.0.0.1:3000").await?, app).await
@@ -47,6 +48,8 @@ async fn main() -> std::io::Result<()> {
   由提取器、宏或 `SaCheckLogin…` 拒绝。
 - `with_path_auth(state, PathAuthConfig)`：按路径规则拦截未登录的请求。
 - `SaCheckLogin…`、`SaCheckPermission…`、`SaCheckRole…`：为一组路由要求登录、权限或角色。
+- `SaTokenLayer::protect(app)`：保护整个应用，与路由的注册顺序无关。
+- `SaTokenRejection`：处理函数使用 `#[sa_check_*]` 时的错误类型。
 - 拒绝时的状态码：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。
 
 - `SaTokenLayer` / `SaTokenMiddleware` validates the request's token once and shares the result
@@ -54,6 +57,8 @@ async fn main() -> std::io::Result<()> {
 - `with_path_auth(state, PathAuthConfig)` rejects anonymous requests by path rules.
 - `SaCheckLogin…`, `SaCheckPermission…` and `SaCheckRole…` require a login, permission or role
   for a group of routes.
+- `SaTokenLayer::protect(app)` covers a whole application whatever the order of its routes.
+- `SaTokenRejection` is the error type for handlers that use `#[sa_check_*]`.
 - Rejections: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503
   storage failure.
 

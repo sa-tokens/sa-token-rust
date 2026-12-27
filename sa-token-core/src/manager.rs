@@ -367,7 +367,11 @@ impl SaTokenManager {
 
     /// 校验 token，按配置续期或更新活跃时间 | Validate a token, renewing it as configured
     pub async fn authenticate(&self, token: &TokenValue) -> SaTokenResult<Arc<TokenInfo>> {
-        self.lifecycle().authenticate(token).await
+        let outcome = self.lifecycle().authenticate(token).await;
+        if let Err(error) = &outcome {
+            tracing::debug!(token = %TokenFingerprint(token.as_str()), %error, "token rejected");
+        }
+        outcome
     }
 
     /// 同 [`authenticate`](Self::authenticate)，返回副本

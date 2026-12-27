@@ -89,18 +89,27 @@ async fn admin_or_ops() -> Result<(), SaTokenError> { Ok(()) }
 - `#[sa_check_http_basic("user:pass")]`
 - `#[sa_check_same_token]`
 
-## `#[sa_ignore]` 真实语义
+## `#[sa_ignore]`：路由免登录
 
 ```rust
-#[sa_ignore]
+#[sa_ignore("/api/{id}/info", method = "GET")]
 async fn public_info() -> Result<&'static str, SaTokenError> {
     Ok("ok")
 }
 ```
 
-- **会做**：本 item **不插入**任何 `StpUtil` 宏检查。
-- **不会做**：跳过 `SaTokenLayer` / `SaTokenMiddleware`。匿名 HTTP 路径必须用 `PathAuthConfig::exclude`。
-- **冲突**：同一函数不能同时写 `#[sa_ignore]` 与 `#[sa_check_*]`（编译期报错）。
+- **路径必须完整**：中间件在处理函数之前运行，看不到函数上的属性，所以要写出完整的路由路径，包括嵌套路由的前缀。
+- **限定方法**：`method = "POST"` 只放行该方法；不写则所有方法都放行。
+- **精确到路由**：axum、actix 按命中的路由比较，`/user/{id}` 不会连带放行另一条路由 `/user/admin`。其他框架按路径匹配，会一并放行，这种情况请改用 `exclude`。
+- **不写路径**：只声明没有检查，不影响中间件，编译时有警告。
+- **冲突**：不能与 `#[sa_check_*]` 叠用，无论先后顺序都会编译报错。
+- **核对**：`sa_token_core::ignored_routes()` 列出全部免登录路由。
+
+反过来，`#[sa_check_*]` 在 `exclude` 的路径上同样会检查。
+
+::: tip axum 的返回类型
+处理函数的错误类型要实现 `IntoResponse`，请返回 `Result<T, SaTokenRejection>`，不要直接返回 `SaTokenResult<T>`。
+:::
 
 ## 相关链接
 

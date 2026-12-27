@@ -23,7 +23,7 @@ pub use rejection::{
     http_rejection_for, http_response_for, safe_required_json, service_unavailable_json,
     unauthorized_basic_json, unauthorized_json, write_json_body, www_authenticate_basic,
 };
-pub use request::RequestView;
+pub use request::{RequestView, full_path};
 pub use state::{SaTokenState, SaTokenStateBuilder};
 
 pub use sa_token_adapter;

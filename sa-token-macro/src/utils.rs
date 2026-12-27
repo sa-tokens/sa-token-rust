@@ -79,36 +79,70 @@ pub(crate) fn ensure_result_fn(input: &ItemFn) -> Option<TokenStream> {
     None
 }
 
+fn last_segment_is(attr: &Attribute, matches: impl Fn(&str) -> bool) -> bool {
+    // 只看最后一段，`#[sa_token_macro::sa_ignore]` 这样的写法也能识别
+    // Only the last segment counts, so `#[sa_token_macro::sa_ignore]` is recognised too
+    attr.path()
+        .segments
+        .last()
+        .is_some_and(|segment| matches(&segment.ident.to_string()))
+}
+
 /// True when attrs contain `#[sa_ignore]`.
 /// 属性列表是否含 `#[sa_ignore]`。
 pub(crate) fn has_sa_ignore(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|a| a.path().is_ident("sa_ignore"))
+    attrs
+        .iter()
+        .any(|a| last_segment_is(a, |name| name == "sa_ignore"))
 }
 
 /// True when attrs contain any `#[sa_check_*]`.
 /// 属性列表是否含任意 `#[sa_check_*]`。
 pub(crate) fn has_sa_check(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|a| {
-        a.path()
-            .get_ident()
-            .is_some_and(|id| id.to_string().starts_with("sa_check_"))
+    attrs
+        .iter()
+        .any(|a| last_segment_is(a, |name| name.starts_with("sa_check_")))
+}
+
+/// `#[sa_ignore]` 与 `#[sa_check_*]` 叠用时的错误 | The error for stacking the two
+pub(crate) fn ignore_conflict(at: &syn::Ident) -> syn::Error {
+    syn::Error::new_spanned(
+        at,
+        "cannot combine #[sa_ignore] with #[sa_check_*]; pick one",
+    )
+}
+
+/// `#[sa_ignore]` must not stack with `#[sa_check_*]`. Called while expanding a check, whose
+/// own attribute the compiler has already removed, so a remaining `#[sa_ignore]` is enough.
+/// `#[sa_ignore]` 不得与 `#[sa_check_*]` 叠用。展开检查宏时，它自己的属性已被编译器移除，
+/// 因此只要还有 `#[sa_ignore]` 就是冲突。
+pub(crate) fn reject_ignore_conflict(input: &ItemFn) -> Option<TokenStream> {
+    has_sa_ignore(&input.attrs).then(|| ignore_conflict(&input.sig.ident).to_compile_error().into())
+}
+
+/// 不接受参数的宏收到参数时报错，而不是悄悄忽略。
+/// Reject arguments to a macro that takes none instead of silently ignoring them.
+pub(crate) fn reject_arguments(attr: &TokenStream, name: &str) -> Option<TokenStream> {
+    (!attr.is_empty()).then(|| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!("#[{name}] takes no arguments"),
+        )
+        .to_compile_error()
+        .into()
     })
 }
 
-/// `#[sa_ignore]` must not stack with `#[sa_check_*]`.
-/// `#[sa_ignore]` 不得与 `#[sa_check_*]` 叠用。
-pub(crate) fn reject_ignore_conflict(input: &ItemFn) -> Option<TokenStream> {
-    if has_sa_ignore(&input.attrs) && has_sa_check(&input.attrs) {
-        return Some(
-            syn::Error::new_spanned(
-                &input.sig.ident,
-                "cannot combine #[sa_ignore] with #[sa_check_*]; pick one",
-            )
-            .to_compile_error()
-            .into(),
-        );
+/// 空白的权限名、角色名永远不会匹配，编译时就报错。
+/// A blank permission or role never matches; report it at compile time.
+pub(crate) fn require_text(lit: &LitStr, what: &str) -> syn::Result<()> {
+    if lit.value().trim().is_empty() {
+        return Err(syn::Error::new_spanned(
+            lit,
+            format!("{what} cannot be empty"),
+        ));
     }
-    None
+    Ok(())
 }
 
 /// Insert `check_code` at the start of an async `Result`-returning function.
@@ -137,7 +171,15 @@ pub(crate) fn expand_checked_fn(input: &ItemFn, check_code: TokenStream2) -> Tok
     let fn_name = &input.sig.ident;
     let fn_inputs = &input.sig.inputs;
     let fn_output = &input.sig.output;
-    let fn_body = &input.block;
+    // 函数体只有一个表达式时去掉外层花括号，否则编译器会对用户的代码报 `unused_braces`。
+    // Drop the braces around a single expression, or the compiler reports `unused_braces` for
+    // the user's code.
+    let block = &input.block;
+    let fn_body = if let [syn::Stmt::Expr(expr, None)] = block.stmts.as_slice() {
+        quote!(#expr)
+    } else {
+        quote!(#block)
+    };
     let fn_attrs = &input.attrs;
     let fn_vis = &input.vis;
     let fn_asyncness = &input.sig.asyncness;
@@ -164,6 +206,12 @@ pub(crate) fn parse_nonempty_str_list(
     match parser.parse(attr) {
         Ok(list) => {
             let lits: Vec<LitStr> = list.into_iter().collect();
+            if let Some(error) = lits
+                .iter()
+                .find_map(|lit| require_text(lit, "permission or role").err())
+            {
+                return Err(error.to_compile_error().into());
+            }
             if lits.is_empty() {
                 Err(syn::Error::new(proc_macro2::Span::call_site(), empty_msg)
                     .to_compile_error()

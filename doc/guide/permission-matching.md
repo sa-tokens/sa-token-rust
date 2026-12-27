@@ -89,18 +89,27 @@ Other macros (see security / multi-account guides):
 - `#[sa_check_http_basic("user:pass")]`
 - `#[sa_check_same_token]`
 
-## Real semantics of `#[sa_ignore]`
+## `#[sa_ignore]`: exempting a route
 
 ```rust
-#[sa_ignore]
+#[sa_ignore("/api/{id}/info", method = "GET")]
 async fn public_info() -> Result<&'static str, SaTokenError> {
     Ok("ok")
 }
 ```
 
-- **Does**: skip inserting any `StpUtil` macro checks on this item.
-- **Does not**: bypass `SaTokenLayer` / `SaTokenMiddleware`. Anonymous HTTP paths need `PathAuthConfig::exclude`.
-- **Conflict**: cannot combine `#[sa_ignore]` with `#[sa_check_*]` on the same function (compile error).
+- **The path must be complete**: middleware runs before the handler and cannot see its attributes, so give the full route path, prefixes of nested routers included.
+- **Limit the method**: `method = "POST"` exempts that method only; without it every method is exempt.
+- **Exact routes**: axum and actix compare the matched route, so `/user/{id}` does not exempt a separate `/user/admin` route. Other frameworks match by path and would exempt both; use `exclude` there.
+- **Without a path** it only states that there are no checks, does not affect middleware, and the compiler warns.
+- **Conflict**: it cannot be combined with `#[sa_check_*]`, in either order (compile error).
+- **Audit**: `sa_token_core::ignored_routes()` lists every exempt route.
+
+Conversely, `#[sa_check_*]` also runs on paths matched by `exclude`.
+
+::: tip Return type in axum
+The error type of a handler must implement `IntoResponse`: return `Result<T, SaTokenRejection>` rather than `SaTokenResult<T>`.
+:::
 
 ## Related
 

@@ -42,7 +42,7 @@ async fn me(SaTokenExtractor(token): SaTokenExtractor) -> String {
 // 另有 OptionalSaTokenExtractor、LoginIdExtractor
 ```
 
-公开路由必须 `PathAuthConfig::exclude`；`#[sa_ignore]` 只跳过宏检查，不跳过 Layer。
+公开路由写进 `PathAuthConfig::exclude`，或用 `#[sa_ignore("/完整/路由/路径")]`。
 
 ## Actix-web：Middleware
 
@@ -56,6 +56,8 @@ sa-token-plugin-actix-web = "0.2.1" # 默认启用 actix-4 和 memory
 use actix_web::{App, HttpServer, web};
 use sa_token_plugin_actix_web::*;
 
+// state 必须在闭包外创建：闭包对每个 worker 各执行一次，在里面创建会使内存存储各自独立，
+// 有效 token 随机返回 401
 HttpServer::new(move || {
     App::new()
         .app_data(web::Data::new(state.clone()))

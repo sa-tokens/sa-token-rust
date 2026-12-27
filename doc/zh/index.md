@@ -14,7 +14,7 @@
 
 权限与角色经 `AuthzService`。你可以在代码里用 `has_permission` / `check_role`，也可以在 handler 上挂宏，例如 `#[sa_check_permission("user:add")]`。通配匹配与 Exact 策略见 [权限匹配与宏](/zh/guide/permission-matching.md)。
 
-中间件路径鉴权使用 `PathAuthConfig`。公开路由必须写入 `exclude`。`#[sa_ignore]` 只跳过宏插入的检查，**不会**跳过 Layer / 中间件。详见 [路径鉴权](/zh/guide/path-auth.md)。
+中间件路径鉴权使用 `PathAuthConfig`。公开路由写入 `exclude`，或用 `#[sa_ignore("/完整/路由/路径")]`。详见 [路径鉴权](/zh/guide/path-auth.md)。
 
 存储后端 Memory、Redis、Database 统一经 `SaTokenDao`。插件通过 Cargo feature 切换后端，键布局由 `SaKeys` 管理。存储载荷默认经可插拔 `SaSerializer` / `SharedSerializer` 编为 JSON（可选 `fory` 二进制 — 见 [存储](/zh/guide/storage.md)）。Token 读写走核心 `token_io`（`read_token` / `write_token_cookie`），与各框架适配器一致。
 

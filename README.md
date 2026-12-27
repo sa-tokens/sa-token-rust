@@ -109,7 +109,7 @@ Procedural macros for annotation-style authentication:
 - `#[sa_check_role("admin")]`: Check role
 - `#[sa_check_permissions_and(...)]`: Check multiple permissions (AND)
 - `#[sa_check_permissions_or(...)]`: Check multiple permissions (OR)
-- `#[sa_ignore]`: Skip authentication
+- `#[sa_ignore("/full/route/path")]`: Exempt the route from `PathAuthConfig` rules
 
 ### 4. **Web Framework Plugins**
 Supported frameworks: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
@@ -830,6 +830,7 @@ warp::serve(routes)
 - [StpUtil API Reference](doc/guide/stp-util.md) - Complete guide to StpUtil utility class
 - [Permission Matching Rules](doc/guide/permission-matching.md) - How permission checking works
 - [Path-Based Authentication](doc/guide/path-auth.md) - Configure path-based authentication
+- [Project plan](docs/PROJECT_PLAN.md) - Goals, structure, key rules and next steps
 - [Architecture](docs/ARCHITECTURE_REFACTOR_zh-CN.md) - Design, invariants and stability rules (Chinese)
 - [Quick Start Guide](doc/guide/quick-start.md) - Get started quickly
 

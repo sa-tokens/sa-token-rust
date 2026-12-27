@@ -2,9 +2,13 @@
 
 use std::borrow::Cow;
 
+#[cfg(feature = "axum-08")]
+use axum::extract::{MatchedPath, OriginalUri};
 use http::{HeaderName, HeaderValue, Request, Response, StatusCode, header};
 use sa_token_adapter::context::{CookieOptions, SaResponse};
 use sa_token_adapter::utils::build_cookie_string;
+#[cfg(feature = "axum-08")]
+use sa_token_plugin_common::full_path;
 use sa_token_plugin_common::{RequestView, impl_sa_request};
 use serde::Serialize;
 
@@ -35,7 +39,26 @@ impl<T> RequestView for AxumRequestAdapter<'_, T> {
     }
 
     fn raw_path(&self) -> &str {
-        self.request.uri().path()
+        let current = self.request.uri().path();
+        #[cfg(feature = "axum-08")]
+        {
+            // `Router::nest` 会去掉前缀 | `Router::nest` strips the prefix
+            let original = self.request.extensions().get::<OriginalUri>();
+            full_path(original.map(|uri| uri.path()), current)
+        }
+        #[cfg(not(feature = "axum-08"))]
+        current
+    }
+
+    fn raw_nested_path(&self) -> Option<&str> {
+        let current = self.request.uri().path();
+        (current != self.raw_path()).then_some(current)
+    }
+
+    #[cfg(feature = "axum-08")]
+    fn matched_route(&self) -> Option<Cow<'_, str>> {
+        let route = self.request.extensions().get::<MatchedPath>()?;
+        Some(Cow::Borrowed(route.as_str()))
     }
 
     fn method_name(&self) -> Cow<'_, str> {

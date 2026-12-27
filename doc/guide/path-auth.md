@@ -2,7 +2,7 @@
 
 English | [中文](/zh/guide/path-auth.md)
 
-HTTP / gRPC middleware uses `PathAuthConfig` to decide which paths require login. Allow anonymous routes with `exclude` — **do not** rely on `#[sa_ignore]` (it only skips macro checks).
+HTTP / gRPC middleware uses `PathAuthConfig` to decide which paths require login. Allow anonymous routes with `exclude`, or with `#[sa_ignore("/full/route/path")]` on the handler.
 
 ## When to use
 
@@ -37,8 +37,13 @@ Rule: `need_auth = matches include AND does not match exclude`.
 | `/**` | All paths |
 | `/api/**` | `/api` itself and every level below it, but **not** `/apixyz` |
 | `/api/*` | One segment under `/api` (`/api/user` yes, `/api/a/b` no) |
+| `/api/**/user/**` | A `**` in the middle stands for any number of segments, including none: `/api/1/user/login` and `/api/user` both match |
+| `/user/{id}` | Exactly one segment, also written `:id` or `<id>`; `{*rest}` takes everything that follows |
+| `/pl*` | A wildcard inside one segment; never crosses a `/` |
 | `*.html` | Ends with `.html` |
 | `/exact` | Exact match |
+
+A missing leading `/` is added. A rule that is empty, includes an HTTP method, is a full URL or has unbalanced braces cannot match as intended and logs a warning when it is built.
 
 The request path is normalised before matching: percent-encoding is decoded, repeated slashes are merged and the trailing slash is dropped. Ambiguity always favours authentication:
 
@@ -48,6 +53,28 @@ The request path is normalised before matching: percent-encoding is decoded, rep
 ::: warning Behaviour change in 0.2.2
 `/api/**` used to match by string prefix and also covered `/apixyz` and `/api-admin`. If you relied on that to protect such paths, they are **no longer protected** after upgrading: add them to `include`. Conversely, `exclude("/public/**")` no longer lets `/public-admin` through.
 :::
+
+## Nested routers
+
+With the layer inside `nest` of axum or poem, rules may use the **full path** (`/api/user/**`) or the **path without the prefix** (`/user/**`). Actix, Salvo, Ntex, Gotham, Rocket, Warp and Tonic always use the full path.
+
+::: warning Tide
+`nest` in Tide does not keep the full path, so a middleware inside it only sees the path without the prefix. Put the middleware on the outermost application.
+:::
+
+## axum: routes first, then the layer
+
+`Router::layer` in axum only covers routes registered **before** it. Later routes skip authentication without any notice. Wrapping the finished application with `protect` prevents that; no route can be added to its result:
+
+```rust
+let app = Router::new().route("/api/me", get(me));
+let app = SaTokenLayer::with_path_auth(state, rules).protect(app);
+axum::serve(listener, app.into_make_service()).await?;
+```
+
+## CORS preflight requests
+
+Browsers never send a token with a preflight (`OPTIONS`) request. Put the CORS middleware **outside** the authentication. If it has to be inside, let preflights pass with `.allow_cors_preflight(true)`, and then do not serve `OPTIONS` with a handler that accepts every method, such as `any` in axum: anyone can forge a preflight.
 
 ## run_auth_flow
 
@@ -123,18 +150,30 @@ App::new().wrap(SaTokenMiddleware::with_path_auth(
 | Mechanism | Does | Does not |
 |-----------|------|----------|
 | `SaTokenLayer::with_path_auth` / `SaTokenMiddleware::with_path_auth` | Path-level login gate; fills context | Check permission strings |
-| `#[sa_check_login]` / `#[sa_check_permission]` | Fine-grained checks in the handler | Bypass middleware |
-| `#[sa_ignore]` | Skip inserting macro checks | Skip the Layer |
+| `#[sa_check_login]` / `#[sa_check_permission]` | Fine-grained checks in the handler, also on `exclude` paths | Bypass middleware |
+| `#[sa_ignore("/full/route/path")]` | Exempts this route from the path rules | Affect separate middlewares such as `SaCheckLogin…` |
 
 `SaTokenLayer::new(state)` without path config only validates a present token and fills context — anonymous requests pass. Use that when routes protect themselves with macros.
 
 ## Pitfalls
 
 1. Forgetting to `exclude` login → clients always get 401.
-2. Only `#[sa_ignore]` without `exclude` → middleware still rejects.
+2. `#[sa_ignore]` without a path → middleware still rejects; the compiler warns.
 3. Empty `include` → no path ever `need_auth` (path enforcement off).
 4. Soft-login on exclude (`check_token_on_exclude=true`) still hits storage; Redis jitter can leave `login_id` empty while HTTP stays 200 — use `check_token_on_exclude(false)` or treat missing login as anonymous defaults.
 5. Frontends must **not** clear the session on 503; retry silently. Clear login state only on real 401.
+
+## 401 with a valid token
+
+Enable debug logs (`RUST_LOG=sa_token_core=debug`): every rejection records the request and the reason. Common causes:
+
+| Symptom | Cause and remedy |
+|---------|------------------|
+| Random 401 with several workers or instances | `MemoryStorage` is separate in each. With Actix / Ntex create the state **outside** the `HttpServer::new` closure and clone it; use Redis for several instances |
+| Only cross-origin browser requests get 401 | The preflight is rejected, see above |
+| 401 after a pause | Idle for longer than `active_timeout`, or a fixed `renew_threshold` that is too small; use the default `0` |
+| A few of several parallel requests get 401 | One of them refreshed the token, which ends the old one at once. Resend the others after the refresh |
+| 401 after logging in on another device | `is_concurrent(false)` replaces the older login |
 
 ## Related
 

@@ -264,7 +264,14 @@ async fn test_active_timeout_freeze_via_clock() {
         .build_config();
     let mgr = setup::fresh_manager_with_config(config);
     let token = mgr.login("user_freeze").await.expect("login");
-    // 空闲 61s > active_timeout 60 → TokenInactive
+    // 活跃时间节流写回，存储中的值最多滞后上限的十分之一（这里是 6s）。滞后 61s 的 token 可能
+    // 刚在 55s 前用过，不能冻结；超过 66s 才说明确实闲置过久。
+    // Activity is written back at most every tenth of the limit (6s here). A stored time 61s ago
+    // may belong to a token used 55s ago, so only more than 66s proves it was idle too long.
     setup::freeze_active(&mgr, &token, 61).await;
+    mgr.get_token_info(&token)
+        .await
+        .expect("possibly used 55s ago");
+    setup::freeze_active(&mgr, &token, 67).await;
     setup::assert_err(mgr.get_token_info(&token).await, "inactive");
 }

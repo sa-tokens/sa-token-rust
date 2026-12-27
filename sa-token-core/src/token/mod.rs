@@ -278,6 +278,31 @@ impl TokenInfo {
     }
 }
 
+impl TokenInfo {
+    /// 闲置上限为 `limit` 秒时，活跃时间最多滞后多少毫秒才写回存储。
+    /// How many milliseconds the stored activity time may lag for an idle limit in seconds.
+    pub(crate) fn activity_lag_ms(limit: i64) -> i64 {
+        const MAX_LAG_MS: i64 = 60_000;
+        (limit.max(0).saturating_mul(1000) / 10).min(MAX_LAG_MS)
+    }
+
+    /// 闲置是否确实超过 `limit` 秒。活跃时间不是每次请求都写回，这里补上可能的滞后，避免把
+    /// 刚活跃过的 token 提前冻结。
+    ///
+    /// Whether the token has truly been idle for longer than `limit` seconds. The activity time
+    /// is not written on every request; allowing for the possible lag keeps a token that was
+    /// used recently from being frozen early.
+    pub(crate) fn is_idle_beyond(&self, limit: i64) -> bool {
+        if limit <= 0 {
+            return false;
+        }
+        let idle = Utc::now()
+            .signed_duration_since(self.last_active_time)
+            .num_milliseconds();
+        idle - Self::activity_lag_ms(limit) > limit.saturating_mul(1000)
+    }
+}
+
 /// Token 签名
 #[derive(Debug, Clone)]
 pub struct TokenSign {

@@ -109,8 +109,8 @@ async fn main() -> anyhow::Result<()> {
         // StpUtil 演示接口
         .route("/api/demo/stp-util", get(demo_stp_util_api));
 
-    // Anonymous routes must be excluded; #[sa_ignore] does not skip this layer.
-    // 匿名路由必须排除；#[sa_ignore] 不会跳过本层。
+    // List anonymous routes in `exclude`, or use #[sa_ignore("/full/route/path")].
+    // 匿名路由写进 `exclude`，或用 #[sa_ignore("/完整/路由/路径")]。
     let path_auth = PathAuthConfig::new()
         .include(vec!["/**".into()])
         .exclude(vec![

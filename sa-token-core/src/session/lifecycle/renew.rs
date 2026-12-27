@@ -7,6 +7,7 @@ use chrono::Utc;
 
 use super::issue::deadline_ttl;
 use super::{SessionLifecycle, deadline, from_millis, later, millis};
+use crate::config::positive_secs;
 use crate::dao::{MAX_CAS_ATTEMPTS, cas_backoff};
 use crate::error::{SaTokenError, SaTokenResult};
 use crate::event::SaTokenEvent;
@@ -45,23 +46,55 @@ impl SessionLifecycle {
         Ok(info)
     }
 
-    /// 是否需要自动续期 | Whether to renew automatically
-    pub(super) fn should_auto_renew(&self, info: &TokenInfo) -> bool {
-        let cfg = &self.config;
-        cfg.token.auto_renew
-            && (cfg.token.renew_threshold < 0
-                || info.expire_time.map_or(cfg.token.active_timeout > 0, |t| {
-                    (t - Utc::now()).num_seconds() <= cfg.token.renew_threshold
-                }))
+    /// 自动续期的窗口（秒）：闲置上限，没有时为 `timeout`；不大于 0 表示永久。
+    /// The automatic renewal window in seconds: the idle limit, else `timeout`. Zero or less
+    /// means permanent.
+    fn auto_window(&self, info: &TokenInfo) -> i64 {
+        match info.effective_active_timeout(&self.config) {
+            limit if limit > 0 => limit,
+            _ => self.config.token.timeout,
+        }
     }
 
-    /// 活跃时间按 `active_timeout / 4` 节流，避免每次请求都写存储。
-    /// Activity updates are throttled to `active_timeout / 4`.
+    /// 是否需要自动续期 | Whether to renew automatically
+    pub(super) fn should_auto_renew(&self, info: &TokenInfo) -> bool {
+        let threshold = self.config.token.renew_threshold;
+        if !self.config.token.auto_renew {
+            return false;
+        }
+        if threshold < 0 {
+            return true;
+        }
+        let Some(expires) = info.expire_time else {
+            return info.effective_active_timeout(&self.config) > 0;
+        };
+        let left = expires - Utc::now();
+        if threshold > 0 {
+            return left.num_seconds() <= threshold;
+        }
+        // 剩余寿命一旦少于一个完整窗口就续期。续期会多给一段余量，因此写入仍被节流。
+        // Renew as soon as less than a full window is left. A renewal grants some extra time,
+        // which is what keeps the writes throttled.
+        let window = self.auto_window(info);
+        window > 0 && left.num_milliseconds() <= window.saturating_mul(1000)
+    }
+
+    /// 自动续期后的寿命：一个完整窗口加上节流余量，这样闲置不满一个窗口的 token 不会过期。
+    /// Lifetime after an automatic renewal: a full window plus the throttling margin, so a
+    /// token idle for less than a window never expires.
+    fn auto_ttl(&self, info: &TokenInfo) -> Option<Duration> {
+        let window = self.auto_window(info);
+        let margin = u64::try_from(TokenInfo::activity_lag_ms(window)).unwrap_or(0);
+        positive_secs(window)?.checked_add(Duration::from_millis(margin))
+    }
+
+    /// 活跃时间节流写回，避免每次请求都写存储。
+    /// Activity updates are throttled to avoid a write per request.
     pub(super) fn should_touch(&self, info: &TokenInfo) -> bool {
         let limit = info.effective_active_timeout(&self.config);
         limit > 0
             && (Utc::now() - info.last_active_time).num_milliseconds()
-                >= limit.saturating_mul(1000) / 4
+                >= TokenInfo::activity_lag_ms(limit)
     }
 
     pub(super) async fn renew_live(
@@ -71,7 +104,7 @@ impl SessionLifecycle {
     ) -> SaTokenResult<Arc<TokenInfo>> {
         let ttl = match policy {
             RenewPolicy::Exact(ttl) => ttl,
-            RenewPolicy::Auto => match self.dao.renew_ttl() {
+            RenewPolicy::Auto => match self.auto_ttl(&live.info) {
                 Some(ttl) => Some(ttl),
                 None => return self.touch(live).await,
             },
