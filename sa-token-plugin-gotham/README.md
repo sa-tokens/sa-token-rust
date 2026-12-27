@@ -1,16 +1,61 @@
 # sa-token-plugin-gotham
 
-Gotham integration for **sa-token-rust**（facade）。
-
-## 版本选择
-
-| Feature（默认） | 绑定 crate | Gotham |
-|------------------|------------|--------|
-| `v074` | `sa-token-plugin-gotham-v074` | 0.7.x |
-
-共享类型在 **`sa-token-plugin-common`**（本 crate 再导出）。`TokenValueWrapper` / `LoginIdWrapper` 在 **`sa-token-plugin-gotham-v074`** 的 **`wrapper.rs`**。
+sa-token-rust 的 Gotham 集成 | Gotham integration for sa-token-rust
 
 ```toml
-sa-token-plugin-gotham = { version = "0.2.1", features = ["memory"] }
+[dependencies]
+sa-token-plugin-gotham = "0.2.1"
 gotham = "0.7"
 ```
+
+```rust,no_run
+use std::sync::Arc;
+
+use gotham::pipeline::{single_middleware, single_pipeline};
+use gotham::router::build_router;
+use gotham::router::builder::{DefineSingleRoute, DrawRoutes};
+use gotham::state::{FromState, State};
+use sa_token_plugin_gotham::*;
+
+fn me(state: State) -> (State, String) {
+    let login_id = LoginIdWrapper::borrow_from(&state).0.clone();
+    (state, login_id)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    let (chain, pipelines) =
+        single_pipeline(single_middleware(SaCheckLoginMiddleware::new(state)));
+    let router = build_router(chain, pipelines, |route| route.get("/me").to(me));
+    gotham::start("127.0.0.1:3000", router)?;
+    Ok(())
+}
+```
+
+- `SaTokenLayer` / `SaTokenMiddleware`：校验请求中的 token，结果在整个请求内共享；有 token 但无效时，
+  由提取器、宏或 `SaCheckLogin…` 拒绝。
+- `with_path_auth(state, PathAuthConfig)`：按路径规则拦截未登录的请求。
+- `SaCheckLogin…`、`SaCheckPermission…`、`SaCheckRole…`：为一组路由要求登录、权限或角色。
+- 拒绝时的状态码：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。
+
+- `SaTokenLayer` / `SaTokenMiddleware` validates the request's token once and shares the result
+  for the whole request. Extractors, macros or `SaCheckLogin…` turn an invalid one away.
+- `with_path_auth(state, PathAuthConfig)` rejects anonymous requests by path rules.
+- `SaCheckLogin…`, `SaCheckPermission…` and `SaCheckRole…` require a login, permission or role
+  for a group of routes.
+- Rejections: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503
+  storage failure.
+
+| Feature | 作用 | Purpose |
+|---|---|---|
+| `gotham-07`（默认） | Gotham 0.7，旧名 `v074` | Gotham 0.7; formerly `v074` |
+| `memory`（默认） | 内存存储 | In-memory storage |
+| `redis` | Redis 存储 | Redis storage |
+| `database` | 实验性，不能保存登录态 | Experimental; cannot keep logins |
+
+更多说明见[框架集成指南](../doc/zh/guide/framework-integration.md)。
+See the [framework integration guide](../doc/guide/framework-integration.md) for more.

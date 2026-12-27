@@ -1,21 +1,23 @@
 # sa-token-core
 
-Core authentication and authorization library for sa-token-rust (0.2.0).
+Core authentication and authorization library for sa-token-rust (0.2.1).
 
 ## Features
 
-- Token / session / grants via `AuthService` and `AuthzService`
+- Logins, sessions and grants behind one cheap-to-clone `SaTokenManager`
 - Storage funnel `SaTokenDao` + key schema `SaKeys`
-- JWT, nonce, refresh token, OAuth2 + PKCE, SSO, online presence
+- JWT, nonce, refresh token, request signing, temporary tokens
+- `LifecycleHook` for extensions; OAuth2, SSO and online users live in `sa-token-oauth2`,
+  `sa-token-sso` and `sa-token-online`
 - Event bus with `DispatchMode::{Sequential, Concurrent, Detached}`
-- `StpUtil::try_init_manager` (prefer over deprecated `init_manager`)
+- `StpUtil` uses the manager of the current request, then the global one
 
 ## Installation
 
 ```toml
 [dependencies]
-sa-token-core = "0.2.0"
-sa-token-adapter = "0.2.0"
+sa-token-core = "0.2.1"
+sa-token-adapter = "0.2.1"
 tokio = { version = "1", features = ["full"] }
 ```
 

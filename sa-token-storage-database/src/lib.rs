@@ -2,23 +2,26 @@
 //
 //! # sa-token-storage-database
 //!
-//! 基于 sqlx 的关系型数据库存储实现（默认 PostgreSQL，可选 MySQL）。
+//! **实验性**：基于 sqlx 的 PostgreSQL KV 存储。
+//! **Experimental**: a PostgreSQL key-value store built on sqlx.
+//!
+//! 只实现了基本 KV。登录依赖的 CAS、列表和扫描操作会返回
+//! [`StorageError::Unsupported`]，因此**不能用它完成登录**，也不会再扩展；请使用 Memory 或 Redis，或自行实现 [`SaStorage`]。
+//!
+//! Only basic key-value operations are implemented. The CAS, list and scan operations
+//! that login relies on return [`StorageError::Unsupported`], so **login does not work on
+//! this backend**, and it will not be extended. Use Memory or Redis, or implement
+//! [`SaStorage`] yourself.
 //!
 //! ## DDL
 //!
-//! 见 [`migrations/001_sa_token_storage.sql`](../../migrations/001_sa_token_storage.sql)。
-
-// postgres 与 mysql 后端互斥，避免 sqlx 同时编译两套驱动
-#[cfg(all(feature = "postgres", feature = "mysql"))]
-compile_error!(
-    "Features `postgres` and `mysql` are mutually exclusive; enable only one database backend"
-);
+//! 见 `migrations/001_sa_token_storage.sql`。
 
 use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sa_token_adapter::storage::{SaStorage, ScanPage, StorageError, StorageResult};
+use sa_token_adapter::storage::{Expiry, SaStorage, StorageError, StorageResult};
 use sqlx::{Pool, Postgres};
 
 /// PostgreSQL 存储实现
@@ -46,6 +49,7 @@ impl DatabaseStorage {
     }
 
     /// 使用已有连接池
+    #[must_use]
     pub fn from_pool(pool: Pool<Postgres>) -> Self {
         Self { pool }
     }
@@ -62,9 +66,12 @@ impl DatabaseStorage {
         Ok(())
     }
 
+    /// 带上过期条件删除，避免误删读取之后刚写入的新值。
+    /// Re-checks expiry in the statement so a value written since the read survives.
     async fn delete_expired(&self, key: &str) -> StorageResult<()> {
-        sqlx::query("DELETE FROM sa_token_storage WHERE key = $1")
+        sqlx::query("DELETE FROM sa_token_storage WHERE key = $1 AND expire_at < $2")
             .bind(key)
+            .bind(Utc::now())
             .execute(&self.pool)
             .await
             .map_err(|e| StorageError::OperationFailed(e.to_string()))?;
@@ -76,7 +83,26 @@ impl DatabaseStorage {
     }
 }
 
+/// 到期时刻；`Keep` 返回 `None`，内层 `None` 表示永久。
+/// The deadline: `None` for `Keep`, an inner `None` for "never".
+#[expect(
+    clippy::option_option,
+    reason = "private, and each level has one meaning"
+)]
+fn deadline(expiry: Expiry) -> Option<Option<DateTime<Utc>>> {
+    match expiry {
+        Expiry::Keep => None,
+        Expiry::Never => Some(None),
+        Expiry::In(ttl) => Some(
+            chrono::Duration::from_std(ttl)
+                .ok()
+                .and_then(|delta| Utc::now().checked_add_signed(delta)),
+        ),
+    }
+}
+
 /// 将 `*` 通配符转为 SQL LIKE 模式，并转义 `%` / `_`
+#[must_use]
 pub fn pattern_to_like(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
     for ch in pattern.chars() {
@@ -112,20 +138,18 @@ impl SaStorage for DatabaseStorage {
         }
     }
 
-    async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> StorageResult<()> {
-        let expire_at: Option<DateTime<Utc>> = ttl
-            .and_then(|d| chrono::Duration::from_std(d).ok())
-            .map(|d| Utc::now() + d);
+    async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()> {
+        let expire_at = deadline(expiry).ok_or(StorageError::Unsupported("Expiry::Keep"))?;
 
         sqlx::query(
-            r#"
+            r"
             INSERT INTO sa_token_storage (key, value, expire_at, updated_at)
             VALUES ($1, $2, $3, NOW())
             ON CONFLICT (key) DO UPDATE
             SET value = EXCLUDED.value,
                 expire_at = EXCLUDED.expire_at,
                 updated_at = NOW()
-            "#,
+            ",
         )
         .bind(key)
         .bind(value)
@@ -137,38 +161,52 @@ impl SaStorage for DatabaseStorage {
         Ok(())
     }
 
-    async fn delete(&self, key: &str) -> StorageResult<()> {
-        sqlx::query("DELETE FROM sa_token_storage WHERE key = $1")
+    async fn delete(&self, key: &str) -> StorageResult<bool> {
+        let deleted = sqlx::query("DELETE FROM sa_token_storage WHERE key = $1")
             .bind(key)
             .execute(&self.pool)
             .await
-            .map_err(|e| StorageError::OperationFailed(e.to_string()))?;
-        Ok(())
+            .map_err(|e| StorageError::OperationFailed(e.to_string()))?
+            .rows_affected();
+        Ok(deleted > 0)
     }
 
-    async fn exists(&self, key: &str) -> StorageResult<bool> {
-        Ok(self.get(key).await?.is_some())
+    async fn take(&self, _key: &str) -> StorageResult<Option<String>> {
+        Err(StorageError::Unsupported("take"))
     }
 
-    async fn expire(&self, key: &str, ttl: Duration) -> StorageResult<()> {
-        let Some(delta) = chrono::Duration::from_std(ttl).ok() else {
-            return Ok(());
+    fn limitation(&self) -> Option<&'static str> {
+        Some(
+            "DatabaseStorage does not implement `take` and `swap`; use Memory, Redis or your own `SaStorage`",
+        )
+    }
+
+    async fn swap(
+        &self,
+        _key: &str,
+        _expected: Option<&str>,
+        _new: Option<&str>,
+        _expiry: Expiry,
+    ) -> StorageResult<bool> {
+        Err(StorageError::Unsupported("swap"))
+    }
+
+    async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool> {
+        let Some(expire_at) = deadline(expiry) else {
+            return self.exists(key).await;
         };
-        let expire_at = Utc::now() + delta;
         let updated = sqlx::query(
-            "UPDATE sa_token_storage SET expire_at = $1, updated_at = NOW() WHERE key = $2",
+            "UPDATE sa_token_storage SET expire_at = $1, updated_at = NOW() \
+             WHERE key = $2 AND (expire_at IS NULL OR expire_at > $3)",
         )
         .bind(expire_at)
         .bind(key)
+        .bind(Utc::now())
         .execute(&self.pool)
         .await
         .map_err(|e| StorageError::OperationFailed(e.to_string()))?
         .rows_affected();
-
-        if updated == 0 {
-            return Err(StorageError::KeyNotFound(key.to_string()));
-        }
-        Ok(())
+        Ok(updated > 0)
     }
 
     async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>> {
@@ -180,8 +218,7 @@ impl SaStorage for DatabaseStorage {
                 .map_err(|e| StorageError::OperationFailed(e.to_string()))?;
 
         match row {
-            None => Ok(None),
-            Some(None) => Ok(None),
+            None | Some(None) => Ok(None),
             Some(Some(expire_at)) if Self::is_expired(Some(expire_at)) => {
                 self.delete_expired(key).await?;
                 Ok(None)
@@ -203,64 +240,6 @@ impl SaStorage for DatabaseStorage {
             .await
             .map_err(|e| StorageError::OperationFailed(e.to_string()))?;
         Ok(())
-    }
-
-    async fn set_if_absent(
-        &self,
-        _key: &str,
-        _value: &str,
-        _ttl: Option<Duration>,
-    ) -> StorageResult<bool> {
-        Err(StorageError::Unsupported("set_if_absent"))
-    }
-
-    async fn get_del(&self, _key: &str) -> StorageResult<Option<String>> {
-        Err(StorageError::Unsupported("get_del"))
-    }
-
-    async fn compare_and_swap(
-        &self,
-        _key: &str,
-        _expected: Option<&str>,
-        _new_value: &str,
-        _ttl: Option<Duration>,
-    ) -> StorageResult<bool> {
-        Err(StorageError::Unsupported("compare_and_swap"))
-    }
-
-    async fn compare_and_delete(&self, _key: &str, _expected: &str) -> StorageResult<bool> {
-        Err(StorageError::Unsupported("compare_and_delete"))
-    }
-
-    async fn list_push(
-        &self,
-        _key: &str,
-        _member: &str,
-        _unique: bool,
-        _ttl: Option<Duration>,
-    ) -> StorageResult<usize> {
-        Err(StorageError::Unsupported("list_push"))
-    }
-
-    async fn list_remove(&self, _key: &str, _member: &str) -> StorageResult<bool> {
-        Err(StorageError::Unsupported("list_remove"))
-    }
-
-    async fn list_range(
-        &self,
-        _key: &str,
-        _start: usize,
-        _limit: Option<usize>,
-    ) -> StorageResult<Vec<String>> {
-        Err(StorageError::Unsupported("list_range"))
-    }
-
-    async fn list_len(&self, _key: &str) -> StorageResult<usize> {
-        Err(StorageError::Unsupported("list_len"))
-    }
-
-    async fn scan(&self, _pattern: &str, _cursor: u64, _limit: usize) -> StorageResult<ScanPage> {
-        Err(StorageError::Unsupported("scan"))
     }
 }
 
@@ -291,7 +270,7 @@ mod postgres_tests {
         };
         let storage = DatabaseStorage::new(&url).await.expect("connect");
         storage
-            .set("sa:test:1", "v1", Some(Duration::from_secs(60)))
+            .set("sa:test:1", "v1", Expiry::In(Duration::from_secs(60)))
             .await
             .unwrap();
         assert_eq!(storage.get("sa:test:1").await.unwrap(), Some("v1".into()));

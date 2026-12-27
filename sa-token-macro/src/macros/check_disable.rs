@@ -29,22 +29,21 @@ impl Default for DisableAttr {
 impl Parse for DisableAttr {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         if input.is_empty() {
-            return Ok(DisableAttr::default());
+            return Ok(Self::default());
         }
-        let mut attr = DisableAttr::default();
+        let mut attr = Self::default();
         if input.peek(LitStr) {
             attr.service = input.parse()?;
         }
         while input.peek(Token![,]) {
             input.parse::<Token![,]>()?;
             let nv: MetaNameValue = input.parse()?;
-            if nv.path.is_ident("level") {
-                if let Expr::Lit(ExprLit {
+            if nv.path.is_ident("level")
+                && let Expr::Lit(ExprLit {
                     lit: Lit::Int(i), ..
                 }) = nv.value
-                {
-                    attr.level = i;
-                }
+            {
+                attr.level = i;
             }
         }
         Ok(attr)
@@ -52,6 +51,7 @@ impl Parse for DisableAttr {
 }
 
 pub(crate) fn sa_check_disable_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let disable_attr = parse_macro_input!(attr as DisableAttr);
     let input = parse_macro_input!(item as ItemFn);
     let service = &disable_attr.service;
@@ -59,8 +59,8 @@ pub(crate) fn sa_check_disable_impl(attr: TokenStream, item: TokenStream) -> Tok
     expand_checked_fn(
         &input,
         quote! {
-            let __login_id = sa_token_core::StpUtil::get_login_id_as_string().await?;
-            sa_token_core::StpUtil::check_disable_level(&__login_id, #service, #level).await?;
+            let __login_id = #core::StpUtil::get_login_id_as_string().await?;
+            #core::StpUtil::check_disable_level(&__login_id, #service, #level).await?;
         },
     )
 }

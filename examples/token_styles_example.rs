@@ -1,24 +1,10 @@
-// Author: 金书记
-//
 //! Token 风格示例
 //!
 //! 演示所有可用的 Token 生成风格
 //!
-//! ## 导入方式
-//!
-//! ### 方式1: 独立使用核心库（本示例）
-//! ```ignore
-//! use sa_token_core::config::{SaTokenConfig, TokenStyle};
-//! use sa_token_core::token::TokenGenerator;
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）
-//! ```toml
-//! [dependencies]
-//! sa-token-plugin-axum = "0.1.3"
-//! ```
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // TokenStyle 已重新导出！
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example token_styles_example
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -40,10 +26,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ========================================
     println!("1. UUID 风格 | UUID Style:");
     let token = TokenGenerator::generate_with_login_id(
-        &SaTokenConfig {
-            token_style: TokenStyle::Uuid,
-            ..Default::default()
-        },
+        &SaTokenConfig::builder()
+            .token_style(TokenStyle::Uuid)
+            .build_config(),
         test_login_id,
     )?;
     println!("   Token: {}", token.as_str());
@@ -57,10 +42,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ========================================
     println!("2. Simple UUID 风格（无横杠）| Simple UUID Style (no hyphens):");
     let token = TokenGenerator::generate_with_login_id(
-        &SaTokenConfig {
-            token_style: TokenStyle::SimpleUuid,
-            ..Default::default()
-        },
+        &SaTokenConfig::builder()
+            .token_style(TokenStyle::SimpleUuid)
+            .build_config(),
         test_login_id,
     )?;
     println!("   Token: {}", token.as_str());
@@ -72,10 +56,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 3. Random32 风格
     println!("3. Random32 风格:");
     let token = TokenGenerator::generate_with_login_id(
-        &SaTokenConfig {
-            token_style: TokenStyle::Random32,
-            ..Default::default()
-        },
+        &SaTokenConfig::builder()
+            .token_style(TokenStyle::Random32)
+            .build_config(),
         test_login_id,
     )?;
     println!("   Token: {}", token.as_str());
@@ -84,10 +67,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 4. Random64 风格
     println!("4. Random64 风格:");
     let token = TokenGenerator::generate_with_login_id(
-        &SaTokenConfig {
-            token_style: TokenStyle::Random64,
-            ..Default::default()
-        },
+        &SaTokenConfig::builder()
+            .token_style(TokenStyle::Random64)
+            .build_config(),
         test_login_id,
     )?;
     println!("   Token: {}", token.as_str());
@@ -95,10 +77,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 5. Hash 风格（新）
     println!("5. Hash 风格 (NEW - SHA256哈希):");
-    let config_hash = SaTokenConfig {
-        token_style: TokenStyle::Hash,
-        ..Default::default()
-    };
+    let config_hash = SaTokenConfig::builder()
+        .token_style(TokenStyle::Hash)
+        .build_config();
     let token = TokenGenerator::generate_with_login_id(&config_hash, test_login_id)?;
     println!("   Token: {}", token.as_str());
     println!("   长度: {} 字符", token.as_str().len());
@@ -106,10 +87,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 6. Timestamp 风格（新）
     println!("6. Timestamp 风格 (NEW - 时间戳+随机):");
-    let config_timestamp = SaTokenConfig {
-        token_style: TokenStyle::Timestamp,
-        ..Default::default()
-    };
+    let config_timestamp = SaTokenConfig::builder()
+        .token_style(TokenStyle::Timestamp)
+        .build_config();
     let token = TokenGenerator::generate_with_login_id(&config_timestamp, test_login_id)?;
     println!("   Token: {}", token.as_str());
     println!("   长度: {} 字符", token.as_str().len());
@@ -117,10 +97,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 7. Tik 风格（新）
     println!("7. Tik 风格 (NEW - 短小精悍):");
-    let config_tik = SaTokenConfig {
-        token_style: TokenStyle::Tik,
-        ..Default::default()
-    };
+    let config_tik = SaTokenConfig::builder()
+        .token_style(TokenStyle::Tik)
+        .build_config();
     let token = TokenGenerator::generate_with_login_id(&config_tik, test_login_id)?;
     println!("   Token: {}", token.as_str());
     println!("   长度: {} 字符", token.as_str().len());

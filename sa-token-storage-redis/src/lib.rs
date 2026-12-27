@@ -38,13 +38,15 @@
 //! ```
 
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use redis::{AsyncCommands, Client, aio::ConnectionManager};
-use sa_token_adapter::storage::{SaStorage, ScanPage, StorageError, StorageResult};
+use redis::{AsyncCommands, Client, Script, aio::ConnectionManager};
+use sa_token_adapter::storage::{
+    Capabilities, Expiry, SaStorage, ScanPage, StorageError, StorageResult,
+};
 use serde::{Deserialize, Serialize};
 
 /// 命令失败时的最大尝试次数（含首次）
@@ -52,8 +54,115 @@ const DEFAULT_MAX_ATTEMPTS: u32 = 3;
 /// 两次尝试之间的间隔
 const RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
+// 脚本只用 GET / SET PX / PTTL / DEL 等基础命令，不依赖 GETDEL（6.2）和 KEEPTTL（6.0）。
+// The scripts stick to basic commands and need neither GETDEL (6.2) nor KEEPTTL (6.0).
+
+/// 沿用现有过期时间的写入；剩余不足 1 毫秒时按 1 毫秒处理。
+/// Write a value while keeping its expiry; less than a millisecond left counts as one.
+static SET_KEEP: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+        local left = redis.call('PTTL', KEYS[1])
+        if left >= 0 then
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', math.max(left, 1))
+        else
+            redis.call('SET', KEYS[1], ARGV[1])
+        end
+        return 1
+        ",
+    )
+});
+
+/// ARGV：期望存在？、期望值、写入？、新值、过期（`keep`、`never` 或毫秒数）。
+/// “不存在”与空字符串用独立的标志区分。
+///
+/// ARGV: expect present?, expected value, write?, new value, expiry (`keep`, `never` or
+/// milliseconds). Explicit flags keep "absent" apart from the empty string.
+static SWAP: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+        local current = redis.call('GET', KEYS[1])
+        if ARGV[1] == '1' then
+            if current == false or current ~= ARGV[2] then return 0 end
+        elseif current ~= false then
+            return 0
+        end
+        if ARGV[3] == '0' then
+            redis.call('DEL', KEYS[1])
+            return 1
+        end
+        local px = ARGV[5]
+        if px == 'keep' then
+            local left = redis.call('PTTL', KEYS[1])
+            px = left >= 0 and math.max(left, 1) or 'never'
+        end
+        if px == 'never' then
+            redis.call('SET', KEYS[1], ARGV[4])
+        else
+            redis.call('SET', KEYS[1], ARGV[4], 'PX', px)
+        end
+        return 1
+        ",
+    )
+});
+
+static TAKE: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+        local current = redis.call('GET', KEYS[1])
+        if current ~= false then redis.call('DEL', KEYS[1]) end
+        return current
+        ",
+    )
+});
+
+/// `PERSIST` 对本来就永久的键返回 0，所以存在性要单独判断。
+/// `PERSIST` answers 0 for a key that is already permanent, hence the separate check.
+static PERSIST: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+        if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+        redis.call('PERSIST', KEYS[1])
+        return 1
+        ",
+    )
+});
+
+/// 去重检查、追加与延长过期时间在同一脚本内完成；过期时间只延长、不缩短。
+/// Checks for duplicates, appends and extends the expiry in one step; never shortens it.
+static LIST_PUSH: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+        local list_key, member = KEYS[1], ARGV[1]
+        local unique, ttl_ms = tonumber(ARGV[2]), tonumber(ARGV[3])
+        -- -2 键不存在，-1 永不过期 | -2 missing key, -1 no expiry
+        local current = redis.call('PTTL', list_key)
+
+        local function touch()
+            if ttl_ms > 0 and (current == -2 or (current >= 0 and current < ttl_ms)) then
+                redis.call('PEXPIRE', list_key, ttl_ms)
+            end
+        end
+
+        if unique == 1 then
+            local items = redis.call('LRANGE', list_key, 0, -1)
+            for _, v in ipairs(items) do
+                if v == member then
+                    touch()
+                    return #items
+                end
+            end
+        end
+
+        local len = redis.call('RPUSH', list_key, member)
+        touch()
+        return len
+        ",
+    )
+});
+
 /// Redis 配置
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RedisConfig {
     /// Redis 主机地址
     #[serde(default = "default_host")]
@@ -76,6 +185,25 @@ pub struct RedisConfig {
     pub pool_size: u32,
 }
 
+impl std::fmt::Debug for RedisConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            host,
+            port,
+            password,
+            database,
+            pool_size,
+        } = self;
+        f.debug_struct("RedisConfig")
+            .field("host", host)
+            .field("port", port)
+            .field("password", &password.as_ref().map(|_| "***"))
+            .field("database", database)
+            .field("pool_size", pool_size)
+            .finish()
+    }
+}
+
 impl Default for RedisConfig {
     fn default() -> Self {
         Self {
@@ -94,6 +222,7 @@ impl RedisConfig {
     /// 支持的格式：
     /// - `redis://localhost:6379/0` （无密码）
     /// - `redis://:password@localhost:6379/0` （有密码）
+    #[must_use]
     pub fn to_url(&self) -> String {
         if let Some(password) = &self.password {
             format!(
@@ -118,10 +247,10 @@ fn default_pool_size() -> u32 {
     10
 }
 
-/// Redis 存储：多 ConnectionManager 轮询池
+/// Redis 存储：多 `ConnectionManager` 轮询池
 #[derive(Clone)]
 pub struct RedisStorage {
-    /// 独立复用连接集合；clone RedisStorage 只增加 Arc 引用
+    /// 独立复用连接集合；clone `RedisStorage` 只增加 Arc 引用
     pool: Arc<Vec<ConnectionManager>>,
     /// 轮询游标
     next: Arc<AtomicUsize>,
@@ -141,7 +270,7 @@ impl std::fmt::Debug for RedisStorage {
 }
 
 impl RedisStorage {
-    /// 使用 Redis URL 创建存储（默认 pool_size=10）
+    /// 使用 Redis URL 创建存储（默认 `pool_size=10`）
     pub async fn new(redis_url: &str, key_prefix: impl Into<String>) -> StorageResult<Self> {
         Self::new_with_pool(redis_url, key_prefix, default_pool_size()).await
     }
@@ -173,7 +302,7 @@ impl RedisStorage {
         })
     }
 
-    /// 使用配置结构体创建存储（**消费 pool_size**）
+    /// 使用配置结构体创建存储（**消费 `pool_size`**）
     pub async fn from_config(
         config: RedisConfig,
         key_prefix: impl Into<String>,
@@ -182,11 +311,13 @@ impl RedisStorage {
     }
 
     /// 使用构建器模式创建存储
+    #[must_use]
     pub fn builder() -> RedisStorageBuilder {
         RedisStorageBuilder::default()
     }
 
-    /// 测试/运维：当前池内 ConnectionManager 数量
+    /// 测试/运维：当前池内 `ConnectionManager` 数量
+    #[must_use]
     pub fn pool_len(&self) -> usize {
         self.pool.len()
     }
@@ -206,16 +337,36 @@ impl RedisStorage {
         raw.strip_prefix(&self.key_prefix)
     }
 
-    /// 便捷构造：物理前缀默认为空（逻辑键由 SaKeys 提供）
+    /// 便捷构造：物理前缀默认为空（逻辑键由 `SaKeys` 提供）
     pub async fn connect(redis_url: &str) -> StorageResult<Self> {
         Self::new(redis_url, "").await
     }
 
-    /// 轮询取出一个 ConnectionManager 句柄（clone 廉价）
+    /// 轮询取出一个 `ConnectionManager` 句柄（clone 廉价）
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "the pool is never empty and `idx < len`"
+    )]
     fn acquire(&self) -> ConnectionManager {
         let len = self.pool.len();
         let idx = self.next.fetch_add(1, Ordering::Relaxed) % len;
         self.pool[idx].clone()
+    }
+
+    /// 只执行一次：用于 `swap`、`take`、自增、普通列表追加等非幂等操作。
+    /// 响应丢失时无法判断命令是否已生效，重试会重复执行，或把自己的成功误报为失败。
+    ///
+    /// Runs exactly once, for non-idempotent commands such as `swap`, `take`, counters
+    /// and plain list pushes. When the reply is lost there is no telling whether the
+    /// command applied: a retry may repeat it, or report our own success as a failure.
+    async fn once<T, F, Fut>(&self, op: F) -> StorageResult<T>
+    where
+        F: FnOnce(ConnectionManager) -> Fut,
+        Fut: Future<Output = Result<T, redis::RedisError>>,
+    {
+        op(self.acquire())
+            .await
+            .map_err(|e| StorageError::OperationFailed(e.to_string()))
     }
 
     /// 对瞬时失败做有限次重试；每次重试换一条池内连接
@@ -237,11 +388,10 @@ impl RedisStorage {
                 }
             }
         }
-        Err(StorageError::OperationFailed(
-            last_err
-                .map(|e| e.to_string())
-                .unwrap_or_else(|| "unknown redis error".to_string()),
-        ))
+        Err(StorageError::OperationFailed(last_err.map_or_else(
+            || "unknown redis error".to_string(),
+            |e| e.to_string(),
+        )))
     }
 }
 
@@ -262,36 +412,42 @@ impl std::fmt::Debug for RedisStorageBuilder {
 
 impl RedisStorageBuilder {
     /// 设置 Redis 主机地址
+    #[must_use]
     pub fn host(mut self, host: impl Into<String>) -> Self {
         self.config.host = host.into();
         self
     }
 
     /// 设置 Redis 端口
+    #[must_use]
     pub fn port(mut self, port: u16) -> Self {
         self.config.port = port;
         self
     }
 
     /// 设置 Redis 密码
+    #[must_use]
     pub fn password(mut self, password: impl Into<String>) -> Self {
         self.config.password = Some(password.into());
         self
     }
 
     /// 设置数据库编号
+    #[must_use]
     pub fn database(mut self, database: u8) -> Self {
         self.config.database = database;
         self
     }
 
-    /// 设置连接池大小（创建对应数量的 ConnectionManager）
+    /// 设置连接池大小（创建对应数量的 `ConnectionManager`）
+    #[must_use]
     pub fn pool_size(mut self, size: u32) -> Self {
         self.config.pool_size = size;
         self
     }
 
     /// 设置键前缀
+    #[must_use]
     pub fn key_prefix(mut self, prefix: impl Into<String>) -> Self {
         self.key_prefix = Some(prefix.into());
         self
@@ -315,128 +471,168 @@ impl SaStorage for RedisStorage {
         .await
     }
 
-    async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> StorageResult<()> {
-        let full_key = self.full_key(key);
-        let value = value.to_string();
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            let val = value.clone();
-            async move {
-                if let Some(ttl) = ttl {
-                    conn.set_ex(fk, val, ttl.as_secs()).await
-                } else {
-                    conn.set(fk, val).await
+    async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()> {
+        let full_key = &self.full_key(key);
+        self.with_retry(|mut conn| async move {
+            match expiry {
+                Expiry::Never => conn.set(full_key, value).await,
+                Expiry::In(ttl) => conn.pset_ex(full_key, value, ttl_millis(ttl)).await,
+                Expiry::Keep => {
+                    SET_KEEP
+                        .key(full_key)
+                        .arg(value)
+                        .invoke_async(&mut conn)
+                        .await
                 }
             }
         })
         .await
     }
 
-    async fn delete(&self, key: &str) -> StorageResult<()> {
+    async fn delete(&self, key: &str) -> StorageResult<bool> {
+        let full_key = &self.full_key(key);
+        self.with_retry(|mut conn| async move { conn.del(full_key).await })
+            .await
+    }
+
+    async fn take(&self, key: &str) -> StorageResult<Option<String>> {
         let full_key = self.full_key(key);
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            async move { conn.del(fk).await }
+        self.once(|mut conn| async move { TAKE.key(full_key).invoke_async(&mut conn).await })
+            .await
+    }
+
+    async fn swap(
+        &self,
+        key: &str,
+        expected: Option<&str>,
+        new: Option<&str>,
+        expiry: Expiry,
+    ) -> StorageResult<bool> {
+        let full_key = self.full_key(key);
+        let expiry = match expiry {
+            Expiry::Keep => "keep".to_string(),
+            Expiry::Never => "never".to_string(),
+            Expiry::In(ttl) => ttl_millis(ttl).to_string(),
+        };
+        self.once(|mut conn| async move {
+            SWAP.key(full_key)
+                .arg(i32::from(expected.is_some()))
+                .arg(expected.unwrap_or_default())
+                .arg(i32::from(new.is_some()))
+                .arg(new.unwrap_or_default())
+                .arg(expiry)
+                .invoke_async(&mut conn)
+                .await
         })
         .await
     }
 
     async fn exists(&self, key: &str) -> StorageResult<bool> {
-        let full_key = self.full_key(key);
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            async move { conn.exists(fk).await }
-        })
-        .await
+        let full_key = &self.full_key(key);
+        self.with_retry(|mut conn| async move { conn.exists(full_key).await })
+            .await
     }
 
-    async fn expire(&self, key: &str, ttl: Duration) -> StorageResult<()> {
-        let full_key = self.full_key(key);
-        let secs = ttl.as_secs() as i64;
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            async move { conn.expire(fk, secs).await }
-        })
-        .await
-    }
-
-    async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>> {
-        let full_key = self.full_key(key);
-        let ttl_secs: i64 = self
-            .with_retry(|mut conn| {
-                let fk = full_key.clone();
-                async move { conn.ttl(fk).await }
-            })
-            .await?;
-
-        match ttl_secs {
-            -2 => Ok(None),
-            -1 => Ok(None),
-            secs if secs > 0 => Ok(Some(Duration::from_secs(secs as u64))),
-            _ => Ok(Some(Duration::from_secs(0))),
-        }
-    }
-
-    async fn mget(&self, keys: &[&str]) -> StorageResult<Vec<Option<String>>> {
-        let full_keys: Vec<String> = keys.iter().map(|k| self.full_key(k)).collect();
-        self.with_retry(|mut conn| {
-            let fk = full_keys.clone();
-            async move { conn.mget(fk).await }
-        })
-        .await
-    }
-
-    async fn mset(&self, items: &[(&str, &str)], ttl: Option<Duration>) -> StorageResult<()> {
-        let full_items: Vec<(String, String)> = items
-            .iter()
-            .map(|(k, v)| (self.full_key(k), (*v).to_string()))
-            .collect();
-        self.with_retry(|mut conn| {
-            let items = full_items.clone();
-            async move {
-                let mut pipe = redis::pipe();
-                for (key, value) in &items {
-                    if let Some(ttl) = ttl {
-                        pipe.set_ex(key, value, ttl.as_secs());
-                    } else {
-                        pipe.set(key, value);
-                    }
+    async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool> {
+        let full_key = &self.full_key(key);
+        self.with_retry(|mut conn| async move {
+            match expiry {
+                Expiry::Keep => conn.exists(full_key).await,
+                Expiry::Never => PERSIST.key(full_key).invoke_async(&mut conn).await,
+                Expiry::In(ttl) => {
+                    let millis = i64::try_from(ttl_millis(ttl)).unwrap_or(i64::MAX);
+                    conn.pexpire(full_key, millis).await
                 }
-                pipe.query_async(&mut conn).await
             }
         })
         .await
     }
 
-    async fn mdel(&self, keys: &[&str]) -> StorageResult<()> {
+    async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>> {
+        let full_key = &self.full_key(key);
+        let ttl_ms: i64 = self
+            .with_retry(|mut conn| async move { conn.pttl(full_key).await })
+            .await?;
+
+        // -2：键不存在；-1：永不过期 | -2: missing key; -1: no expiry
+        Ok(u64::try_from(ttl_ms).ok().map(Duration::from_millis))
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::LIST | Capabilities::SCAN
+    }
+
+    async fn mget(&self, keys: &[&str]) -> StorageResult<Vec<Option<String>>> {
+        // Redis 拒绝没有键的 MGET、DEL | Redis rejects MGET and DEL without keys
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
         let full_keys: Vec<String> = keys.iter().map(|k| self.full_key(k)).collect();
-        self.with_retry(|mut conn| {
-            let fk = full_keys.clone();
-            async move { conn.del(fk).await }
-        })
-        .await
+        let full_keys = &full_keys;
+        self.with_retry(|mut conn| async move { conn.mget(full_keys).await })
+            .await
+    }
+
+    async fn mset(&self, items: &[(&str, &str)], expiry: Expiry) -> StorageResult<()> {
+        let ttl = match expiry {
+            Expiry::Never => None,
+            Expiry::In(ttl) => Some(ttl_millis(ttl)),
+            Expiry::Keep => {
+                for (key, value) in items {
+                    self.set(key, value, expiry).await?;
+                }
+                return Ok(());
+            }
+        };
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut pipe = redis::pipe();
+        for (key, value) in items {
+            match ttl {
+                Some(ms) => pipe.pset_ex(self.full_key(key), value, ms),
+                None => pipe.set(self.full_key(key), value),
+            }
+            .ignore();
+        }
+        let pipe = &pipe;
+        self.with_retry(|mut conn| async move { pipe.query_async(&mut conn).await })
+            .await
+    }
+
+    async fn mdel(&self, keys: &[&str]) -> StorageResult<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        let full_keys: Vec<String> = keys.iter().map(|k| self.full_key(k)).collect();
+        let full_keys = &full_keys;
+        self.with_retry(|mut conn| async move { conn.del(full_keys).await })
+            .await
     }
 
     async fn incr(&self, key: &str) -> StorageResult<i64> {
         let full_key = self.full_key(key);
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            async move { conn.incr(fk, 1).await }
-        })
-        .await
+        self.once(|mut conn| async move { conn.incr(full_key, 1).await })
+            .await
     }
 
     async fn decr(&self, key: &str) -> StorageResult<i64> {
         let full_key = self.full_key(key);
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            async move { conn.decr(fk, 1).await }
-        })
-        .await
+        self.once(|mut conn| async move { conn.decr(full_key, 1).await })
+            .await
     }
 
+    /// 物理前缀为空时拒绝执行：此时 `*` 会匹配整个 Redis 库，包括其他应用的键。
+    /// Refuses to run with an empty physical prefix, where `*` would match every
+    /// key in the database, including those of other applications.
     async fn clear(&self) -> StorageResult<()> {
-        let pattern = format!("{}*", self.key_prefix);
+        if self.key_prefix.is_empty() {
+            return Err(StorageError::OperationFailed(
+                "clear() refused: key_prefix is empty and would wipe the whole Redis database"
+                    .to_string(),
+            ));
+        }
+        let pattern = format!("{}*", escape_glob(&self.key_prefix, false));
         let mut cursor: u64 = 0;
 
         loop {
@@ -473,118 +669,6 @@ impl SaStorage for RedisStorage {
         Ok(())
     }
 
-    async fn set_if_absent(
-        &self,
-        key: &str,
-        value: &str,
-        ttl: Option<Duration>,
-    ) -> StorageResult<bool> {
-        let full_key = self.full_key(key);
-        let value = value.to_string();
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            let val = value.clone();
-            async move {
-                if let Some(ttl) = ttl {
-                    redis::cmd("SET")
-                        .arg(&fk)
-                        .arg(&val)
-                        .arg("NX")
-                        .arg("EX")
-                        .arg(ttl.as_secs())
-                        .query_async(&mut conn)
-                        .await
-                } else {
-                    conn.set_nx(fk, val).await
-                }
-            }
-        })
-        .await
-    }
-
-    async fn get_del(&self, key: &str) -> StorageResult<Option<String>> {
-        let full_key = self.full_key(key);
-        self.with_retry(|mut conn| {
-            let fk = full_key.clone();
-            async move { redis::cmd("GETDEL").arg(&fk).query_async(&mut conn).await }
-        })
-        .await
-    }
-
-    async fn compare_and_swap(
-        &self,
-        key: &str,
-        expected: Option<&str>,
-        new_value: &str,
-        ttl: Option<Duration>,
-    ) -> StorageResult<bool> {
-        let full_key = self.full_key(key);
-        let expected_str = expected.unwrap_or("").to_string();
-        let new_value = new_value.to_string();
-        let ttl_secs = ttl.map(|d| d.as_secs()).unwrap_or(0);
-
-        // Lua 保证 GET + 比较 + SET 单键原子，避免 WATCH 竞态。
-        let script = r#"
-            local current = redis.call('GET', KEYS[1])
-            if current == false then current = '' end
-            if current ~= ARGV[1] then return 0 end
-            if tonumber(ARGV[3]) > 0 then
-                redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-            else
-                redis.call('SET', KEYS[1], ARGV[2])
-            end
-            return 1
-        "#;
-
-        let swapped: i32 = self
-            .with_retry(|mut conn| {
-                let fk = full_key.clone();
-                let exp = expected_str.clone();
-                let nv = new_value.clone();
-                async move {
-                    redis::Script::new(script)
-                        .key(&fk)
-                        .arg(exp)
-                        .arg(nv)
-                        .arg(ttl_secs)
-                        .invoke_async(&mut conn)
-                        .await
-                }
-            })
-            .await?;
-
-        Ok(swapped == 1)
-    }
-
-    async fn compare_and_delete(&self, key: &str, expected: &str) -> StorageResult<bool> {
-        let full_key = self.full_key(key);
-        let expected = expected.to_string();
-
-        let script = r#"
-            local current = redis.call('GET', KEYS[1])
-            if current == false then current = '' end
-            if current ~= ARGV[1] then return 0 end
-            redis.call('DEL', KEYS[1])
-            return 1
-        "#;
-
-        let deleted: i32 = self
-            .with_retry(|mut conn| {
-                let fk = full_key.clone();
-                let exp = expected.clone();
-                async move {
-                    redis::Script::new(script)
-                        .key(&fk)
-                        .arg(exp)
-                        .invoke_async(&mut conn)
-                        .await
-                }
-            })
-            .await?;
-
-        Ok(deleted == 1)
-    }
-
     async fn list_push(
         &self,
         key: &str,
@@ -592,51 +676,24 @@ impl SaStorage for RedisStorage {
         unique: bool,
         ttl: Option<Duration>,
     ) -> StorageResult<usize> {
-        // Lua 原子去重：LRANGE + 判断 + RPUSH + EXPIRE 在同一脚本内完成
-        let list_key = self.list_key(key);
-        let member = member.to_string();
-        let ttl_secs = ttl.map(|d| d.as_secs()).unwrap_or(0);
-        let unique_flag = if unique { 1 } else { 0 };
-
-        let script = r#"
-            local list_key = KEYS[1]
-            local member = ARGV[1]
-            local unique = tonumber(ARGV[2])
-            local ttl_secs = tonumber(ARGV[3])
-
-            if unique == 1 then
-                local items = redis.call('LRANGE', list_key, 0, -1)
-                for i, v in ipairs(items) do
-                    if v == member then
-                        if ttl_secs > 0 then
-                            redis.call('EXPIRE', list_key, ttl_secs)
-                        end
-                        return #items
-                    end
-                end
-            end
-
-            local len = redis.call('RPUSH', list_key, member)
-            if ttl_secs > 0 then
-                redis.call('EXPIRE', list_key, ttl_secs)
-            end
-            return len
-        "#;
-
-        self.with_retry(|mut conn| {
-            let lk = list_key.clone();
-            let m = member.clone();
-            async move {
-                redis::Script::new(script)
-                    .key(&lk)
-                    .arg(m)
-                    .arg(unique_flag)
-                    .arg(ttl_secs)
-                    .invoke_async(&mut conn)
-                    .await
-            }
-        })
-        .await
+        let list_key = &self.list_key(key);
+        let ttl_ms = ttl.map_or(0, ttl_millis);
+        let push = |mut conn: ConnectionManager| async move {
+            LIST_PUSH
+                .key(list_key)
+                .arg(member)
+                .arg(i32::from(unique))
+                .arg(ttl_ms)
+                .invoke_async(&mut conn)
+                .await
+        };
+        // 去重追加是幂等的，可以重试；普通追加不是。
+        // A unique push is idempotent and may be retried; a plain one is not.
+        if unique {
+            self.with_retry(push).await
+        } else {
+            self.once(push).await
+        }
     }
 
     async fn list_remove(&self, key: &str, member: &str) -> StorageResult<bool> {
@@ -660,16 +717,18 @@ impl SaStorage for RedisStorage {
     ) -> StorageResult<Vec<String>> {
         let list_key = self.list_key(key);
         let stop = match limit {
+            Some(0) => return Ok(Vec::new()),
             Some(l) => {
                 let end = start.saturating_add(l).saturating_sub(1);
                 isize::try_from(end.min(isize::MAX as usize)).unwrap_or(isize::MAX)
             }
             None => -1,
         };
+        let start = isize::try_from(start).unwrap_or(isize::MAX);
 
         self.with_retry(|mut conn| {
             let lk = list_key.clone();
-            async move { conn.lrange(lk, start as isize, stop).await }
+            async move { conn.lrange(lk, start, stop).await }
         })
         .await
     }
@@ -682,11 +741,15 @@ impl SaStorage for RedisStorage {
                 async move { conn.llen(lk).await }
             })
             .await?;
-        Ok(len.max(0) as usize)
+        Ok(usize::try_from(len).unwrap_or(0))
     }
 
     async fn scan(&self, pattern: &str, cursor: u64, limit: usize) -> StorageResult<ScanPage> {
-        let full_pattern = self.full_key(pattern);
+        let full_pattern = format!(
+            "{}{}",
+            escape_glob(&self.key_prefix, false),
+            escape_glob(pattern, true)
+        );
         let count = limit.max(1);
 
         let (next, raw_keys): (u64, Vec<String>) = self
@@ -719,6 +782,28 @@ impl SaStorage for RedisStorage {
     }
 }
 
+/// TTL 换算为毫秒，至少 1：Redis 拒绝 0，而不足 1 秒的 TTL 不能变成「永不过期」。
+/// TTL in milliseconds, at least 1: Redis rejects 0, and a sub-second TTL must
+/// never degrade into "no expiry".
+fn ttl_millis(ttl: Duration) -> u64 {
+    u64::try_from(ttl.as_millis())
+        .unwrap_or(u64::MAX)
+        .clamp(1, i64::MAX as u64 / 4)
+}
+
+/// 转义 Redis glob 的特殊字符；`wildcards` 为真时保留 `*` 和 `?` 的通配含义。
+/// Escape Redis glob syntax; `*` and `?` stay wildcards when `wildcards` is set.
+fn escape_glob(raw: &str, wildcards: bool) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if matches!(ch, '[' | ']' | '^' | '\\') || (!wildcards && matches!(ch, '*' | '?')) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// `pool_size == 0` 按 1 条连接处理，避免空池。
 fn pool_connection_count(pool_size: u32) -> usize {
     pool_size.max(1) as usize
@@ -728,7 +813,6 @@ fn pool_connection_count(pool_size: u32) -> usize {
 mod tests {
     use super::*;
     use sa_token_adapter::storage::SaStorage;
-    use std::sync::Arc;
     use std::time::Duration;
 
     #[test]
@@ -749,42 +833,19 @@ mod tests {
         assert_eq!(pool_connection_count(4), 4);
     }
 
-    /// 真实 Redis：无 REDIS_URL 时 ignore；测 set/get/ttl/get_del。
+    // 验证 from_config 真正创建 N 个 manager
     #[tokio::test]
     #[ignore = "requires REDIS_URL"]
-    async fn test_redis_set_get_ttl_get_del() {
-        let url = std::env::var("REDIS_URL").expect("REDIS_URL");
-        let storage = RedisStorage::connect(&url).await.expect("connect");
-        let storage: Arc<dyn SaStorage> = Arc::new(storage);
-        let key = format!(
-            "sa:test:gray:{}_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            std::process::id()
-        );
-        storage
-            .set(&key, "v1", Some(Duration::from_secs(30)))
-            .await
-            .expect("set");
-        assert_eq!(storage.get(&key).await.expect("get").as_deref(), Some("v1"));
-        let ttl = storage.ttl(&key).await.expect("ttl");
-        assert!(ttl.is_some());
-        let secs = ttl.unwrap().as_secs();
-        assert!(secs > 0 && secs <= 30);
-        let taken = storage.get_del(&key).await.expect("get_del");
-        assert_eq!(taken.as_deref(), Some("v1"));
-        assert!(storage.get(&key).await.expect("gone").is_none());
-    }
-
-    // 需本机 Redis 时启用：验证 from_config 真正创建 N 个 manager
-    #[tokio::test]
-    #[ignore = "requires redis at localhost:6379"]
     async fn test_from_config_pool_len_matches_pool_size() {
+        use redis::IntoConnectionInfo;
+        let url = std::env::var("REDIS_URL").expect("REDIS_URL");
+        let info = url.as_str().into_connection_info().expect("valid url");
+        let redis::ConnectionAddr::Tcp(host, port) = info.addr().clone() else {
+            panic!("REDIS_URL must be a plain TCP address");
+        };
         let config = RedisConfig {
-            host: "127.0.0.1".to_string(),
-            port: 6379,
+            host,
+            port,
             password: None,
             database: 0,
             pool_size: 4,
@@ -795,7 +856,7 @@ mod tests {
         assert_eq!(storage.pool_len(), 4);
 
         storage
-            .set("k1", "v1", Some(Duration::from_secs(30)))
+            .set("k1", "v1", Expiry::In(Duration::from_secs(30)))
             .await
             .unwrap();
         for _ in 0..8 {
@@ -803,5 +864,37 @@ mod tests {
             assert_eq!(v.as_deref(), Some("v1"));
         }
         storage.delete("k1").await.unwrap();
+    }
+
+    #[test]
+    fn glob_syntax_is_escaped() {
+        assert_eq!(escape_glob(r"a[b]^\*?", true), r"a\[b\]\^\\*?");
+        assert_eq!(escape_glob("app*?:", false), r"app\*\?:");
+    }
+
+    async fn isolated() -> RedisStorage {
+        let url = std::env::var("REDIS_URL").expect("REDIS_URL");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let prefix = format!("sa-test:{}:{nanos}:", std::process::id());
+        RedisStorage::new(&url, prefix).await.expect("connect")
+    }
+
+    #[tokio::test]
+    #[ignore = "requires REDIS_URL"]
+    async fn clear_only_touches_its_own_prefix() {
+        let url = std::env::var("REDIS_URL").expect("REDIS_URL");
+        let unprefixed = RedisStorage::new(&url, "").await.expect("connect");
+        assert!(unprefixed.clear().await.is_err());
+
+        let (mine, other) = (isolated().await, isolated().await);
+        mine.set("k", "v", Expiry::Never).await.unwrap();
+        other.set("k", "v", Expiry::Never).await.unwrap();
+        mine.clear().await.unwrap();
+        assert_eq!(mine.get("k").await.unwrap(), None);
+        assert_eq!(other.get("k").await.unwrap().as_deref(), Some("v"));
+        other.clear().await.unwrap();
     }
 }

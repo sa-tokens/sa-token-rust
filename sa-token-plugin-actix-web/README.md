@@ -1,110 +1,68 @@
-# Sa-Token Actix-Web Plugin
+# sa-token-plugin-actix-web
 
-这个包提供了 Sa-Token 与 Actix-Web 框架的集成。
-
-## 简单使用方式
-
-```rust
-// 在你的 Cargo.toml 中添加依赖
-// sa-token-plugin-actix-web = { version = "0.2.1", features = ["redis"] }
-
-use actix_web::{web, App, HttpServer};
-use sa_token_plugin_actix_web::{
-    SaTokenMiddleware, SaTokenState, TokenValue, LoginId,
-    sa_check_login, sa_check_permission, sa_check_role
-};
-
-// 初始化 Sa-Token 配置
-fn init_sa_token() -> SaTokenState {
-    SaTokenState::builder()
-        .token_name("my-token")
-        .timeout(7200)
-        .active_timeout(1800)
-        .build()
-}
-
-// 使用中间件保护路由
-#[actix_web::main]
-async fn main() -> std::io::Result<()> {
-    // 初始化 Sa-Token
-    let sa_token_state = init_sa_token();
-
-    HttpServer::new(move || {
-        App::new()
-            // 注册 Sa-Token 中间件
-            .app_data(web::Data::new(sa_token_state.clone()))
-            .wrap(SaTokenMiddleware::new(sa_token_state.clone()))
-            .service(
-                web::scope("/api")
-                    .route("/login", web::post().to(login))
-                    .route("/user_info", web::get().to(user_info))
-                    .route("/admin_only", web::get().to(admin_only))
-            )
-    })
-    .bind("127.0.0.1:8080")?
-    .run()
-    .await
-}
-
-// 登录接口
-async fn login(state: web::Data<SaTokenState>) -> impl actix_web::Responder {
-    // 登录逻辑
-    let login_id = "user123";
-    sa_token_core::StpUtil::login(login_id).await;
-    
-    web::Json(serde_json::json!({
-        "code": 200,
-        "message": "登录成功",
-        "token": sa_token_core::StpUtil::get_token_value().await
-    }))
-}
-
-// 需要登录才能访问的接口
-#[sa_check_login]
-async fn user_info(token: TokenValue) -> Result<impl actix_web::Responder, actix_web::Error> {
-    // token 参数会自动从请求中提取
-    // login_id 也可以通过 LoginId 提取器获取
-    let login_id = sa_token_core::StpUtil::get_login_id_by_token(&token).await;
-    
-    Ok(web::Json(serde_json::json!({
-        "code": 200,
-        "data": {
-            "user_id": login_id,
-            "username": "测试用户"
-        }
-    })))
-}
-
-// 需要 admin 角色才能访问的接口
-#[sa_check_role("admin")]
-async fn admin_only(login_id: LoginId) -> Result<impl actix_web::Responder, actix_web::Error> {
-    // login_id 参数会自动从请求中提取
-    
-    Ok(web::Json(serde_json::json!({
-        "code": 200,
-        "data": {
-            "message": "只有管理员才能看到这条消息",
-            "user": login_id
-        }
-    })))
-}
-```
-
-## 特性 (Features)
-
-- `memory` - 使用内存存储 (默认)
-- `redis` - 使用 Redis 存储
-- `database` - 使用数据库存储
-- `full` - 包含所有存储后端
-
-## 直接引用方式
-
-在你的项目中，只需要添加以下依赖即可使用 Sa-Token 与 Actix-Web 的集成:
+sa-token-rust 的 Actix Web 集成 | Actix Web integration for sa-token-rust
 
 ```toml
 [dependencies]
-sa-token-plugin-actix-web = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-actix-web = "0.2.1"
+actix-web = "4"
 ```
 
-这个依赖会自动包含所有必要的 Sa-Token 组件，包括核心功能和存储实现。
-共享类型在 `sa-token-plugin-common`，由本 crate 再导出。
+```rust,no_run
+use std::sync::Arc;
+
+use actix_web::{App, HttpServer, web};
+use sa_token_plugin_actix_web::*;
+
+async fn login() -> actix_web::Result<String> {
+    let token = StpUtil::login("user_1").await.map_err(|e| sa_token_error(&e))?;
+    Ok(token.to_string())
+}
+
+async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    HttpServer::new(move || {
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .wrap(SaTokenMiddleware::new(state.clone()))
+            .route("/login", web::get().to(login))
+            .route("/me", web::get().to(me))
+    })
+    .bind("127.0.0.1:3000")?
+    .run()
+    .await
+}
+```
+
+- `SaTokenLayer` / `SaTokenMiddleware`：校验请求中的 token，结果在整个请求内共享；有 token 但无效时，
+  由提取器、宏或 `SaCheckLogin…` 拒绝。
+- `with_path_auth(state, PathAuthConfig)`：按路径规则拦截未登录的请求。
+- `SaCheckLogin…`、`SaCheckPermission…`、`SaCheckRole…`：为一组路由要求登录、权限或角色。
+- 拒绝时的状态码：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。
+
+- `SaTokenLayer` / `SaTokenMiddleware` validates the request's token once and shares the result
+  for the whole request. Extractors, macros or `SaCheckLogin…` turn an invalid one away.
+- `with_path_auth(state, PathAuthConfig)` rejects anonymous requests by path rules.
+- `SaCheckLogin…`, `SaCheckPermission…` and `SaCheckRole…` require a login, permission or role
+  for a group of routes.
+- Rejections: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503
+  storage failure.
+
+| Feature | 作用 | Purpose |
+|---|---|---|
+| `actix-4`（默认） | Actix Web 4，旧名 `v4` | Actix Web 4; formerly `v4` |
+| `memory`（默认） | 内存存储 | In-memory storage |
+| `redis` | Redis 存储 | Redis storage |
+| `database` | 实验性，不能保存登录态 | Experimental; cannot keep logins |
+
+更多说明见[框架集成指南](../doc/zh/guide/framework-integration.md)。
+See the [framework integration guide](../doc/guide/framework-integration.md) for more.

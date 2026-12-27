@@ -3,7 +3,7 @@
 //! Pluggable serialization helpers | 可插拔序列化辅助函数
 //!
 //! Thin wrappers around [`SharedSerializer`] that map errors into [`SaTokenError`].
-//! Prefer these when a module holds a serializer but not full [`SaTokenConfig`].
+//! Prefer these when a module holds a serializer but not full [`SaTokenConfig`](crate::SaTokenConfig).
 //! 对 [`SharedSerializer`] 的薄封装，将错误映射为 [`SaTokenError`]。
 //! 模块仅持有序列化器、无完整 config 时优先使用。
 

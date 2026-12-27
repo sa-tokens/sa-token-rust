@@ -29,7 +29,7 @@ StpUtil::builder("user_1").nonce(nonce).login(None::<String>).await?;
 
 ## Refresh Token
 
-开启后由登录流水线发放 refresh；刷新时 **同步更新** token 体、反向映射、`login:token` 与多设备索引，并删除旧 access。
+开启后由登录流水线发放 refresh；刷新会签发新的 access token，旧的立即失效；登出、踢下线和封禁会同时撤销 refresh token。
 
 ```rust
 SaTokenConfig::builder()
@@ -39,14 +39,11 @@ SaTokenConfig::builder()
 ```
 
 ```rust
-use sa_token_core::RefreshTokenManager;
-
-let refresh = RefreshTokenManager::from_dao(manager.dao().clone());
-// 或 from_storage(storage, config) / 由登录写入后取出 refresh 串
-let (new_access, login_id) = refresh.refresh_access_token(&refresh_token).await?;
+let issued = manager.refresh(&refresh_token).await?;
+let new_access = &issued.token_info.token;
 ```
 
-也可 `revoke_all_for_user(login_type, login_id)`。
+默认不更换 refresh token。设置 `.rotate_refresh_token(true)` 后每次刷新都会更换，旧的 refresh token 再次使用会被拒绝。`RefreshTokenManager::new(&manager)` 仍可用，提供 `revoke_all_for_user` 等管理操作。
 
 ## Safe（二级认证）
 
@@ -63,12 +60,16 @@ StpUtil::check_safe("transfer").await?;
 
 ```rust
 StpUtil::disable("user_1", 86400).await?;           // 默认服务；当前 login_type
-StpUtil::disable_with_type("admin", "user_1", 86400).await?;
+StpUtil::stp_logic("admin")?.disable("user_1", 86400).await?;
 StpUtil::disable_level("user_1", "comment", 2, 3600).await?;
 let level = StpUtil::get_disable_level("user_1", "comment").await?;
 StpUtil::check_disable("user_1").await?;
 StpUtil::untie_disable("user_1", "comment").await?;
 ```
+
+封禁默认的 `login` 服务会**立即撤销该账号的全部登录**，包括 refresh token；解封后需要重新登录。封禁其他服务（如上面的 `comment`）只限制该服务，不影响登录。返回错误时请重试，重试是幂等的。
+
+通过 `StpInterface::is_disabled` 从自己的系统提供封禁时，框架不知道封禁何时发生，需要同时调用 `StpUtil::disable` 或 `StpUtil::kick_out`。
 
 宏：`#[sa_check_disable]` / 带服务与等级参数（见宏文档）。
 
@@ -114,9 +115,8 @@ StpUtil::delete_temp_token(&t).await?;
 ## HTTP Basic
 
 ```rust
-use sa_token_core::http_basic;
-
-http_basic::check("sa-token", "admin:secret")?; // Authorization: Basic ...
+// 校验当前请求；第二个参数为空时取配置 `http_basic`
+StpUtil::check_http_basic("sa-token", "admin:secret")?;
 ```
 
 宏：

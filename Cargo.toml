@@ -10,7 +10,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -22,6 +21,9 @@ description = "A powerful Rust authentication and authorization framework"
 sa-token-core = { workspace = true }
 sa-token-adapter = { workspace = true }
 sa-token-macro = { workspace = true }
+sa-token-oauth2 = { workspace = true, optional = true }
+sa-token-sso = { workspace = true, optional = true }
+sa-token-online = { workspace = true, optional = true }
 sa-token-storage-memory = { workspace = true, optional = true }
 sa-token-storage-redis = { workspace = true, optional = true }
 sa-token-storage-database = { workspace = true, optional = true }
@@ -42,7 +44,12 @@ default = ["memory"]
 memory = ["dep:sa-token-storage-memory"]
 redis = ["dep:sa-token-storage-redis"]
 database = ["dep:sa-token-storage-database"]
-full = ["memory", "redis", "database"]
+# 可选扩展 | Optional extensions
+oauth2 = ["dep:sa-token-oauth2"]
+sso = ["dep:sa-token-sso"]
+sso-http = ["sso", "sa-token-sso/http"]
+online = ["dep:sa-token-online"]
+full = ["memory", "redis", "database", "oauth2", "sso-http", "online"]
 fory = ["sa-token-core/fory", "sa-token-adapter/fory"]
 
 # docs.rs 用 full 构建，确保三种存储后端的 re-export 都出现在文档中
@@ -56,6 +63,7 @@ workspace = true
 [[example]]
 name = "event_listener_example"
 path = "examples/event_listener_example.rs"
+required-features = ["online"]
 
 [[example]]
 name = "jwt_example"
@@ -72,18 +80,22 @@ path = "examples/security_features_example.rs"
 [[example]]
 name = "oauth2_example"
 path = "examples/oauth2_example.rs"
+required-features = ["oauth2"]
 
 [[example]]
 name = "websocket_online_example"
 path = "examples/websocket_online_example.rs"
+required-features = ["online"]
 
 [[example]]
 name = "distributed_session_example"
 path = "examples/distributed_session_example.rs"
+required-features = ["online"]
 
 [[example]]
 name = "sso_example"
 path = "examples/sso_example.rs"
+required-features = ["sso"]
 
 # 此前依赖 Cargo 自动发现，显式声明使 target 集合可审计
 [[example]]
@@ -104,6 +116,10 @@ members = [
     "sa-token-core",
     "sa-token-adapter",
     "sa-token-macro",
+    "sa-token-oauth2",
+    "sa-token-sso",
+    "sa-token-online",
+    "sa-token-storage-testkit",
     "sa-token-storage-memory",
     "sa-token-storage-redis",
     "sa-token-storage-database",
@@ -111,7 +127,6 @@ members = [
     "sa-token-plugin-axum",
     "sa-token-plugin-actix-web",
     "sa-token-plugin-actix-web-v4",
-    "sa-token-plugin-actix-web-v5",
     "sa-token-plugin-rocket",
     "sa-token-plugin-rocket-v05",
     "sa-token-plugin-warp",
@@ -124,6 +139,7 @@ members = [
     "sa-token-plugin-ntex",
     "sa-token-plugin-ntex-v212",
     "sa-token-plugin-tonic",
+    "examples/sqlite-storage",
     "examples/tonic-full-example",
 ]
 exclude = [
@@ -137,13 +153,11 @@ resolver = "3"
 [workspace.package]
 version = "0.2.1"
 edition = "2024"
-# MSRV：edition 2024 要求 Rust >= 1.85
-rust-version = "1.85"
+# MSRV：跟随最新稳定版，升级时同步 README 与 CI
+rust-version = "1.101.0"
 license = "MIT OR Apache-2.0"
 authors = ["金书记"]
-readme = "README.md"
 repository = "https://github.com/sa-tokens/sa-token-rust.git"
-homepage = "https://github.com/sa-tokens/sa-token-rust.git"
 documentation = "https://docs.rs/sa-token-rust"
 keywords = ["authentication", "authorization", "token", "security", "web"]
 categories = ["authentication", "web-programming"]
@@ -152,7 +166,11 @@ categories = ["authentication", "web-programming"]
 # ── 内部 crate：版本号单点维护（详见步骤 6.2）──
 sa-token-core = { version = "0.2.1", path = "sa-token-core" }
 sa-token-adapter = { version = "0.2.1", path = "sa-token-adapter" }
-sa-token-macro = { version = "0.2.1", path = "sa-token-macro" }
+# 宏展开的代码依赖同版本的 core，必须精确锁定
+sa-token-macro = { version = "=0.2.1", path = "sa-token-macro" }
+sa-token-oauth2 = { version = "0.2.1", path = "sa-token-oauth2" }
+sa-token-sso = { version = "0.2.1", path = "sa-token-sso" }
+sa-token-online = { version = "0.2.1", path = "sa-token-online" }
 sa-token-storage-memory = { version = "0.2.1", path = "sa-token-storage-memory" }
 sa-token-storage-redis = { version = "0.2.1", path = "sa-token-storage-redis" }
 sa-token-storage-database = { version = "0.2.1", path = "sa-token-storage-database" }
@@ -162,10 +180,8 @@ sa-token-plugin-common = { version = "0.2.1", path = "sa-token-plugin-common" }
 tokio = { version = "1.54.1", features = ["full"] }
 async-trait = "0.1"
 thiserror = "2.0.21"
-anyhow = "1.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0"
-# uuid 1.29 MSRV 1.89；若 rustc 低于 1.89，改回 "1.23.1"，不要改 generator.rs
 uuid = { version = "1.29.0", features = ["v4", "serde"] }
 # 冻结在 10：11 会改 Header/Extras，jwt.rs 本轮不改
 jsonwebtoken = { version = "10.4.0", features = ["rust_crypto"] }
@@ -173,14 +189,12 @@ sha2 = "0.11.1"
 argon2 = "0.5"
 hmac = "0.13"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-bcrypt = "0.19.3"
 chrono = { version = "0.4.45", features = ["serde"] }
 # Redis：稳定版 1.8.0，禁止 2.0.0-rc.1
 redis = { version = "1.8.0", features = ["tokio-comp", "connection-manager"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 http = "1.5.0"
-tower = "0.5.3"
 urlencoding = "2.1.3"
 regex = "1.13.1"
 base64 = "0.22"
@@ -203,7 +217,8 @@ missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
-pedantic = { level = "allow", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
 todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
@@ -216,11 +231,23 @@ expect_used = "warn"
 panic = "warn"
 indexing_slicing = "warn"
 unwrap_in_result = "warn"
+# ── 有意关闭的 pedantic / nursery 规则，每条都写明原因 ──
 module_name_repetitions = "allow"
-must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 too_many_lines = "allow"
+# 公开函数一旦标 const 就不能撤回，会锁死内部实现（例如 Manager 改为 Arc 句柄）
+missing_const_for_fn = "allow"
+# 与 rustc 的 unreachable_pub 互相矛盾，保留后者
+redundant_pub_crate = "allow"
+# 纯风格，map_or_else 嵌套闭包通常比 if let 更难读
+option_if_let_else = "allow"
+# 建议改成 `== [] as [T; 0]`，不如 is_empty() 清楚
+assert_is_empty = "allow"
+# 已逐处检查：守卫都在函数末尾释放，多余的 drop 只增加噪音
+significant_drop_tightening = "allow"
+# 框架的 async trait 方法没有 await 是正常写法
+unused_async_trait_impl = "allow"
 
 # ── 构建配置（详见步骤 7.5）──
 [profile.release]
@@ -240,30 +267,3 @@ opt-level = 2
 # test 不设 panic = "abort"：#[should_panic] 测试依赖 unwind
 [profile.test]
 opt-level = 1
-
-# ══════════════════════════════════════════════════════════════════
-# [patch.crates-io]：仅保留 21 条插件 crate。
-# 基础 6 crate 已由 [workspace.dependencies] 的 path 字段解析，无需 patch。
-# 保留插件 patch 的原因：facade/v* 之间是 version + path 依赖，
-# 在版本 bump 过渡期（crates.io 尚无 0.2.0）需本地覆盖才能解析。
-# patch 段不随 cargo publish 上传，仅影响本仓库开发。
-# P8: 5 个 *-core crate 已删除，对应 patch 已移除。
-# ══════════════════════════════════════════════════════════════════
-[patch.crates-io]
-sa-token-plugin-common = { path = "sa-token-plugin-common" }
-sa-token-plugin-actix-web = { path = "sa-token-plugin-actix-web" }
-sa-token-plugin-actix-web-v4 = { path = "sa-token-plugin-actix-web-v4" }
-sa-token-plugin-actix-web-v5 = { path = "sa-token-plugin-actix-web-v5" }
-sa-token-plugin-axum = { path = "sa-token-plugin-axum" }
-sa-token-plugin-gotham = { path = "sa-token-plugin-gotham" }
-sa-token-plugin-gotham-v074 = { path = "sa-token-plugin-gotham-v074" }
-sa-token-plugin-ntex = { path = "sa-token-plugin-ntex" }
-sa-token-plugin-ntex-v212 = { path = "sa-token-plugin-ntex-v212" }
-sa-token-plugin-poem = { path = "sa-token-plugin-poem" }
-sa-token-plugin-rocket = { path = "sa-token-plugin-rocket" }
-sa-token-plugin-rocket-v05 = { path = "sa-token-plugin-rocket-v05" }
-sa-token-plugin-salvo = { path = "sa-token-plugin-salvo" }
-sa-token-plugin-salvo-v079 = { path = "sa-token-plugin-salvo-v079" }
-sa-token-plugin-tide = { path = "sa-token-plugin-tide" }
-sa-token-plugin-warp = { path = "sa-token-plugin-warp" }
-sa-token-plugin-tonic = { path = "sa-token-plugin-tonic" }

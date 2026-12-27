@@ -6,6 +6,10 @@ Use this page when upgrading from 0.1.x to 0.2.0. The full bilingual document al
 
 Design is inspired by Dromara sa-token; this tree is an independent implementation (MIT OR Apache-2.0). See `NOTICE`.
 
+::: tip Upgrading to 0.3
+The changes from 0.2 to 0.3 are listed in [MIGRATION_0.2.md](https://github.com/sa-tokens/sa-token-rust/blob/main/MIGRATION_0.2.md). Existing logins stay valid.
+:::
+
 ## Behaviour that can silently change production
 
 ### `auto_renew` defaults to `false`
@@ -72,7 +76,7 @@ Storage payloads (token info, sessions, nonce, OAuth2/SSO, …) go through `SaTo
 | `SaStorage::keys` | `SaStorage::scan` until `next_cursor == 0` |
 | Direct `SaStorage` in services | `SaTokenDao` (`set_object` / `get_object` / `cas` / `list_*`) |
 | `sa-token-plugin-*-core` | `sa-token-plugin-common` (`SaTokenState`) |
-| `FrameworkAdapter` | `sa_token_adapter::plugin::SaTokenPlugin` |
+| `FrameworkAdapter` | none (`SaTokenPlugin` replaced it in 0.2 and is removed in 0.3) |
 | `init_manager` as happy path | `try_init_manager` → `Result` |
 | `put_stp_logic` / global registry | **Deprecated no-ops** — use `SaLogic::new` / `StpUtil::stp_logic` (cheap Clone façade; no registry) |
 | Process-local OAuth2/SSO `HashMap` | Dao-backed stores |

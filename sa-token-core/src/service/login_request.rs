@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::keys::LOGIN_TYPE_DEFAULT;
 
 /// 登录请求（Builder 风格构造）| Login request, built builder-style
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct LoginRequest {
     /// 登录账号 ID（原始值，未做命名空间拼接）| Raw login id, not namespaced
     pub login_id: String,
@@ -23,12 +23,14 @@ pub struct LoginRequest {
     pub login_type: String,
     /// 设备类型标识（如 "PC" / "APP"）| Device type such as "PC" or "APP"
     pub device: Option<String>,
-    /// 附加数据，会写入 TokenInfo 与终端信息 | Extra payload stored on the token
+    /// 登录设备唯一标识 | Unique id of the login device
+    pub device_id: Option<String>,
+    /// 附加数据，会写入 `TokenInfo` 与终端信息 | Extra payload stored on the token
     pub extra_data: Option<Value>,
     /// 一次性防重放令牌 | One-shot anti-replay nonce
     pub nonce: Option<String>,
-    /// 自定义过期时间，缺省时由 config.timeout 推导
-    /// Custom expiry; derived from `config.timeout` when absent
+    /// 自定义过期时间，缺省时由 config.token.timeout 推导
+    /// Custom expiry; derived from `config.token.timeout` when absent
     pub expire_time: Option<DateTime<Utc>>,
     /// 调用方预置的 token 值（SSO / 迁移场景复用既有 token）。
     /// 为空字符串时视为未预置，由服务层生成。
@@ -36,6 +38,10 @@ pub struct LoginRequest {
     /// "not preset" and the service layer will generate one.
     pub preset_token: Option<String>,
 }
+
+crate::redact::redacted_debug!(LoginRequest {
+    login_id, login_type, device, device_id, extra_data, nonce, expire_time
+} secret { preset_token });
 
 impl LoginRequest {
     /// 以账号 ID 创建请求，其余字段取默认值。
@@ -47,6 +53,7 @@ impl LoginRequest {
             // Use the A3 constant to avoid hardcoded "default" / "login" drift
             login_type: LOGIN_TYPE_DEFAULT.to_string(),
             device: None,
+            device_id: None,
             extra_data: None,
             nonce: None,
             expire_time: None,
@@ -55,49 +62,63 @@ impl LoginRequest {
     }
 
     /// 设置登录类型 | Set the login type
+    #[must_use]
     pub fn login_type(mut self, login_type: impl Into<String>) -> Self {
         self.login_type = login_type.into();
         self
     }
 
     /// 设置设备类型 | Set the device type
+    #[must_use]
     pub fn device(mut self, device: impl Into<String>) -> Self {
         self.device = Some(device.into());
         self
     }
 
+    /// 设置设备唯一标识 | Set the unique device id
+    #[must_use]
+    pub fn device_id(mut self, device_id: impl Into<String>) -> Self {
+        self.device_id = Some(device_id.into());
+        self
+    }
+
     /// 设置附加数据 | Set the extra payload
+    #[must_use]
     pub fn extra_data(mut self, data: Value) -> Self {
         self.extra_data = Some(data);
         self
     }
 
     /// 设置一次性 nonce | Set the one-shot nonce
+    #[must_use]
     pub fn nonce(mut self, nonce: impl Into<String>) -> Self {
         self.nonce = Some(nonce.into());
         self
     }
 
     /// 设置自定义过期时间 | Set a custom expiry
+    #[must_use]
     pub fn expire_time(mut self, t: DateTime<Utc>) -> Self {
         self.expire_time = Some(t);
         self
     }
 
     /// 设置预置 token | Set a preset token value
+    #[must_use]
     pub fn preset_token(mut self, token: impl Into<String>) -> Self {
         self.preset_token = Some(token.into());
         self
     }
 
-    /// 规范化后的 login_type：空串一律回落到 `LOGIN_TYPE_DEFAULT`。
+    /// 规范化后的 `login_type`：空串一律回落到 `LOGIN_TYPE_DEFAULT`。
     ///
-    /// 收敛点：整个登录链路只在此处判断"空 login_type 怎么办"，
+    /// 收敛点：整个登录链路只在此处判断"空 `login_type` 怎么办"，
     /// 避免 A3-19 那类「manager 用 "default"、StpUtil 用 "login"」的分叉。
     ///
     /// Normalized login type: an empty string always falls back to
     /// `LOGIN_TYPE_DEFAULT`. Single decision point, preventing the
-    /// "manager says default, StpUtil says login" divergence found in A3-19.
+    /// "manager says default, `StpUtil` says login" divergence found in A3-19.
+    #[must_use]
     pub fn effective_login_type(&self) -> &str {
         if self.login_type.is_empty() {
             LOGIN_TYPE_DEFAULT
@@ -115,6 +136,7 @@ impl LoginRequest {
     /// logic relies on this — without a device type, "current device only" is
     /// meaningless and must degrade to "all devices", otherwise stale tokens
     /// would survive a login that was supposed to replace them.
+    #[must_use]
     pub fn effective_device(&self) -> Option<&str> {
         self.device.as_deref().filter(|d| !d.is_empty())
     }

@@ -6,7 +6,7 @@
 //!
 //! 提供 sa-token 的事件监听功能，支持监听登录、登出、踢出等操作。
 //!
-//! ## EventBus Code Flow Logic | EventBus 代码流程逻辑
+//! ## `EventBus` Code Flow Logic | `EventBus` 代码流程逻辑
 //!
 //! ### Overall Architecture | 整体架构
 //!
@@ -57,7 +57,7 @@
 //!    监听器注册完成，等待事件触发
 //! ```
 //!
-//! #### 2. Event Publishing Process (DispatchMode) | 事件发布流程 (分发模式)
+//! #### 2. Event Publishing Process (`DispatchMode`) | 事件发布流程 (分发模式)
 //!
 //! ```text
 //! SaTokenManager::login OK
@@ -126,6 +126,7 @@ use std::time::Duration;
 
 /// 事件类型 | Event Type
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SaTokenEventType {
     /// 登录事件 | Login event
     Login,
@@ -159,6 +160,7 @@ pub enum SaTokenEventType {
 /// 控制监听器的执行方式：顺序、并行、后台。
 /// Controls how listeners are executed: sequential, concurrent, or background.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub enum DispatchMode {
     /// 顺序执行，await 全部监听器（默认，兼容旧行为）
     ///
@@ -175,7 +177,7 @@ pub enum DispatchMode {
     Detached,
 }
 
-/// EventBus 运行时配置 | EventBus runtime configuration
+/// `EventBus` 运行时配置 | `EventBus` runtime configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EventBusConfig {
     /// 分发模式 | Dispatch mode
@@ -199,6 +201,7 @@ impl EventBusConfig {
     /// 创建无超时限制的配置（用于向后兼容）
     ///
     /// Creates a config with no timeout (for backward compatibility).
+    #[must_use]
     pub fn no_timeout() -> Self {
         Self {
             listener_timeout: None,
@@ -208,7 +211,7 @@ impl EventBusConfig {
 }
 
 /// 事件数据 | Event data
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SaTokenEvent {
     /// 事件类型 | Event type
     pub event_type: SaTokenEventType,
@@ -223,6 +226,10 @@ pub struct SaTokenEvent {
     /// 额外数据（用于扩展）| Extra data (for extension)
     pub extra: Option<serde_json::Value>,
 }
+
+crate::redact::redacted_debug!(SaTokenEvent {
+    event_type, login_id, login_type, timestamp, extra
+} secret { token });
 
 impl SaTokenEvent {
     /// 创建登录事件 | Create login event
@@ -329,7 +336,7 @@ impl SaTokenEvent {
 
     /// 创建开启二级认证事件 | Create open safe event
     ///
-    /// service 存入 extra 字段而非 login_type，避免语义混乱。
+    /// service 存入 extra 字段而非 `login_type`，避免语义混乱。
     /// Service stored in `extra` instead of `login_type` to avoid semantic confusion.
     pub fn open_safe(token: impl Into<String>, service: impl Into<String>) -> Self {
         let svc = service.into();
@@ -382,12 +389,14 @@ impl SaTokenEvent {
     }
 
     /// 设置登录类型 | Set login type
+    #[must_use]
     pub fn with_login_type(mut self, login_type: impl Into<String>) -> Self {
         self.login_type = login_type.into();
         self
     }
 
     /// 设置额外数据 | Set extra data
+    #[must_use]
     pub fn with_extra(mut self, extra: serde_json::Value) -> Self {
         self.extra = Some(extra);
         self
@@ -526,6 +535,7 @@ impl SaTokenEventBus {
     /// 创建新的事件总线（默认配置）
     ///
     /// Creates a new event bus with default configuration.
+    #[must_use]
     pub fn new() -> Self {
         Self::with_config(EventBusConfig::default())
     }
@@ -533,6 +543,7 @@ impl SaTokenEventBus {
     /// 创建事件总线（自定义配置）
     ///
     /// Creates an event bus with custom configuration.
+    #[must_use]
     pub fn with_config(config: EventBusConfig) -> Self {
         Self {
             listeners: Arc::new(RwLock::new(Arc::new(Vec::new()))),
@@ -541,11 +552,12 @@ impl SaTokenEventBus {
     }
 
     /// 获取配置引用 | Get configuration reference
+    #[must_use]
     pub fn config(&self) -> &EventBusConfig {
         &self.config
     }
 
-    /// poison 时 into_inner 恢复，单个 listener unwind 不能卡住整条总线。
+    /// poison 时 `into_inner` 恢复，单个 listener unwind 不能卡住整条总线。
     /// Recover from a poisoned lock so one unwind cannot jam the bus.
     fn read_guard(&self) -> std::sync::RwLockReadGuard<'_, Arc<Vec<Arc<dyn SaTokenListener>>>> {
         self.listeners.read().unwrap_or_else(|poisoned| {
@@ -579,6 +591,10 @@ impl SaTokenEventBus {
     /// 异步注册监听器（为了保持 API 兼容性）
     ///
     /// Registers a listener asynchronously (for API compatibility).
+    #[expect(
+        clippy::unused_async,
+        reason = "public API, kept async for compatibility"
+    )]
     pub async fn register_async(&self, listener: Arc<dyn SaTokenListener>) {
         self.register(listener);
     }
@@ -588,15 +604,22 @@ impl SaTokenEventBus {
         *self.write_guard() = Arc::new(Vec::new());
     }
 
-    /// 只读长度。Arc&lt;Vec&gt; Deref 到 Vec，不必为 count 克隆表。
-    /// Read `len` via Deref; never clone the vec just to count.
+    /// 是否有监听器；没有时不必构造事件。
+    /// Whether anyone listens; if not, building an event is pointless.
+    #[must_use]
+    pub fn has_listeners(&self) -> bool {
+        !self.read_guard().is_empty()
+    }
+
+    /// 获取监听器数量 | Number of registered listeners
+    #[must_use]
     pub fn listener_count(&self) -> usize {
         self.read_guard().len()
     }
 
-    /// 发布事件（按 DispatchMode 分发）
+    /// 发布事件（按 `DispatchMode` 分发）
     ///
-    /// Publishes an event (dispatches according to DispatchMode).
+    /// Publishes an event (dispatches according to `DispatchMode`).
     pub async fn publish(&self, event: SaTokenEvent) {
         match self.config.dispatch_mode {
             DispatchMode::Sequential => {
@@ -625,9 +648,9 @@ impl SaTokenEventBus {
         }
     }
 
-    /// 并行分发（检查 JoinError）
+    /// 并行分发（检查 `JoinError`）
     ///
-    /// Concurrent dispatch (checks JoinError).
+    /// Concurrent dispatch (checks `JoinError`).
     async fn dispatch_concurrent(&self, event: SaTokenEvent) {
         let listeners = self.snapshot();
         let timeout = self.config.listener_timeout;
@@ -667,27 +690,22 @@ impl SaTokenEventBus {
         let event_owned = event.clone();
         let handle = tokio::spawn(async move {
             let fut = Self::dispatch_to_listener(&listener, &event_owned);
-            match timeout {
-                Some(d) => match tokio::time::timeout(d, fut).await {
-                    Ok(()) => Ok(()),
-                    Err(_elapsed) => Err("timeout"),
-                },
-                None => {
-                    fut.await;
-                    Ok(())
-                }
+            if let Some(limit) = timeout {
+                tokio::time::timeout(limit, fut).await.is_err()
+            } else {
+                fut.await;
+                false
             }
         });
 
         match handle.await {
-            Ok(Ok(())) => {}
-            Ok(Err("timeout")) => {
+            Ok(false) => {}
+            Ok(true) => {
                 tracing::warn!(
                     event_type = ?event.event_type,
                     "listener timed out during event dispatch"
                 );
             }
-            Ok(Err(_)) => {}
             Err(e) if e.is_panic() => {
                 tracing::warn!(
                     event_type = ?event.event_type,
@@ -700,9 +718,9 @@ impl SaTokenEventBus {
         }
     }
 
-    /// 分发事件到单个监听器（on_event + typed 方法）
+    /// 分发事件到单个监听器（`on_event` + typed 方法）
     ///
-    /// Dispatches an event to a single listener (on_event + typed method).
+    /// Dispatches an event to a single listener (`on_event` + typed method).
     async fn dispatch_to_listener(listener: &Arc<dyn SaTokenListener>, event: &SaTokenEvent) {
         listener.on_event(event).await;
 
@@ -727,7 +745,7 @@ impl SaTokenEventBus {
                     .extra
                     .as_ref()
                     .and_then(|v| v.get("timeout_seconds"))
-                    .and_then(|v| v.as_i64())
+                    .and_then(serde_json::Value::as_i64)
                     .unwrap_or(0);
                 listener
                     .on_renew_timeout(
@@ -807,7 +825,7 @@ impl SaTokenListener for LoggingListener {
     async fn on_login(&self, login_id: &str, token: &str, login_type: &str) {
         tracing::info!(
             login_id = %login_id,
-            token = %token,
+            token = %crate::token::TokenFingerprint(token),
             login_type = %login_type,
             "用户登录"
         );
@@ -816,7 +834,7 @@ impl SaTokenListener for LoggingListener {
     async fn on_logout(&self, login_id: &str, token: &str, login_type: &str) {
         tracing::info!(
             login_id = %login_id,
-            token = %token,
+            token = %crate::token::TokenFingerprint(token),
             login_type = %login_type,
             "用户登出"
         );
@@ -825,7 +843,7 @@ impl SaTokenListener for LoggingListener {
     async fn on_kick_out(&self, login_id: &str, token: &str, login_type: &str) {
         tracing::warn!(
             login_id = %login_id,
-            token = %token,
+            token = %crate::token::TokenFingerprint(token),
             login_type = %login_type,
             "用户被踢出下线"
         );
@@ -840,7 +858,7 @@ impl SaTokenListener for LoggingListener {
     ) {
         tracing::debug!(
             login_id = %login_id,
-            token = %token,
+            token = %crate::token::TokenFingerprint(token),
             login_type = %login_type,
             timeout_seconds = timeout_seconds,
             "Token 续期"
@@ -850,7 +868,7 @@ impl SaTokenListener for LoggingListener {
     async fn on_replaced(&self, login_id: &str, token: &str, login_type: &str) {
         tracing::warn!(
             login_id = %login_id,
-            token = %token,
+            token = %crate::token::TokenFingerprint(token),
             login_type = %login_type,
             "用户被顶下线"
         );
@@ -875,7 +893,7 @@ impl SaTokenListener for LoggingListener {
 
     async fn on_safe_verify(&self, token: &str, service: &str) {
         tracing::debug!(
-            token = %token,
+            token = %crate::token::TokenFingerprint(token),
             service = %service,
             "二级认证校验通过"
         );

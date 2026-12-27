@@ -1,0 +1,40 @@
+[package]
+name = "sa-token-sso"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Single sign-on for sa-token-rust"
+
+[dependencies]
+sa-token-core = { workspace = true }
+sa-token-adapter = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+urlencoding = { workspace = true }
+reqwest = { workspace = true, optional = true }
+
+[dev-dependencies]
+sa-token-storage-memory = { workspace = true }
+tokio = { workspace = true }
+
+[features]
+default = []
+# 通过 HTTP 校验票据和通知登出 | Ticket checks and logout notices over HTTP
+http = ["dep:reqwest"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

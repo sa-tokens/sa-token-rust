@@ -8,11 +8,12 @@ use syn::{ItemFn, parse_macro_input};
 use crate::utils::expand_checked_fn;
 
 pub(crate) fn sa_check_same_token_impl(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let input = parse_macro_input!(item as ItemFn);
     expand_checked_fn(
         &input,
         quote! {
-            sa_token_core::same_token::check_current_request().await?;
+            #core::StpUtil::check_same_token_current().await?;
         },
     )
 }

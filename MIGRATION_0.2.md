@@ -12,6 +12,116 @@ VitePress mirrors: [English guide](doc/guide/migration-0.2.md) · [中文指南]
 <a id="english"></a>
 # English
 
+## 0.2.2 → 0.3.0 (in development)
+
+### Upgrade steps
+
+1. **Upgrade to 0.2.2 first, then to 0.3**, with all instances done within one token lifetime. Do not kick out or log out accounts on an old instance meanwhile: it cannot reach logins issued by new ones.
+2. Change imports and construction as shown below; every place that needs it fails to compile.
+3. Review custom error handling: status codes and rejection rules changed, see below.
+
+### Login state
+
+- **Existing logins stay valid** and are migrated when read, with the `fory` serializer too. Rolling back to 0.2 loses logins made after the upgrade.
+- A kick-out, logout or ban ends access and refresh tokens at once. Concurrent logins, renewals and kick-outs on several instances no longer leave any behind.
+- An account keeps at most 256 logins; beyond that the oldest is ended according to `overflow_logout_mode`. Change it with `max_logins_per_account`.
+- New: `manager.refresh(&refresh_token)`. With `rotate_refresh_token(true)` each refresh replaces the refresh token; by default it is kept.
+- `RefreshTokenManager::store` needs a valid access token and takes the account from it.
+- A revoked token value cannot be used for a new login for 60 seconds, which only matters if you choose token values yourself.
+
+### Moved modules
+
+| 0.2 | 0.3 |
+|---|---|
+| `sa_token_core::oauth2` | crate `sa-token-oauth2` |
+| `sa_token_core::sso`, feature `sso-http` | crate `sa-token-sso`, feature `http` |
+| `sa_token_core::{online, ws, distributed}` | crate `sa-token-online` |
+| `manager.with_online_manager(..)`, `with_distributed_manager(..)`, `with_distributed_online()` | `.hook(online)` when building; `WsAuthManager::with_online` for WebSocket |
+| `sa_token_core::{sign, nonce, temp_token, same_token, http_basic}` | the same modules under `sa_token_core::guard`; common types are still exported at the root |
+| `same_token::{get_token, check_token, is_valid}` | `StpUtil::{get_same_token, check_same_token, same_token}` |
+| `http_basic::check` | `StpUtil::check_http_basic(realm, account)` |
+| `router::process_auth` | `run_auth_flow`, or `PendingAuth::extract(..)` and `.authenticate().await` |
+| `sa_token_core::prelude` | deprecated; import from the crate root |
+| `sa-token-plugin-*-vN` | deprecated, only forward; use the plugin without a version |
+| `sa-token-plugin-actix-web-v5`, `SaTokenPlugin` | removed, neither had an implementation |
+| `sa_token_adapter::CountingStorage` | `sa_token_storage_testkit::CountingStorage` |
+
+### Configuration
+
+- The fields of `SaTokenConfig` are grouped: `config.timeout` → `config.token.timeout`, `config.is_concurrent` → `config.session.concurrent`, `config.jwt_secret_key` → `config.jwt.secret_key`, and so on. **Builder methods and the names in configuration files and environment variables are unchanged**; missing options take their defaults.
+- Configuration structs are `#[non_exhaustive]`: use the builder instead of struct literals. Public enums are too, so a `match` needs a `_` arm.
+- A manager is immutable once built. Its `with_*` methods are deprecated; set these on the builder.
+- `StpUtil::*_with_type` is deprecated in favour of the same method of `StpUtil::stp_logic(login_type)?`.
+
+### Request context and plugins
+
+- **A context is only established through `SaTokenContext::scope`**; `set_current` and `clear` are gone. Tests can use `SaTokenContext::builder()` and `sync_scope`.
+- Every plugin uses the same statuses: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503 storage failure. **The permission and role middlewares of ntex, salvo, tide and axum now answer 401 instead of 403 when nobody is logged in.** Tonic returns real gRPC statuses.
+- Extractors reject a request whose token was sent but is invalid; some used to let it pass.
+- Gotham's deprecated `AuthMiddleware` now really requires a login.
+- `SaTokenState.manager` is a `SaTokenManager` instead of an `Arc` of it; a clone is one reference count. Middleware structs no longer expose `state` and `path_config`.
+- The `*RequestSnapshot` and `*CapturedRequest` types are gone, Warp rejections are all `SaTokenRejection`, and Rocket's `AuthError` is a struct with `reason()`.
+- Custom `SaRequest` implementations keep working; overriding the new `header`, `cookie`, `query` and `path` saves allocations.
+
+### Online users
+
+- A kick-out pushes one message per revoked login.
+- `OnlineUser` has a new `login_uid` field.
+- Online lists store non-default login types in a new format; old online records simply expire.
+
+### Storage backends
+
+Only custom `SaStorage` implementations and direct storage calls are affected. Stored data does not change.
+
+| 0.2 | 0.3 |
+|---|---|
+| `set(key, value, Option<Duration>)` | `set(key, value, Expiry)`; an `Option<Duration>` converts with `.into()` |
+| `expire(key, Duration) -> ()` | `expire(key, Expiry) -> bool`, telling whether the key exists |
+| `delete(key) -> ()` | `delete(key) -> bool` |
+| `mset(items, Option<Duration>)` | `mset(items, Expiry)` |
+| implement `set_if_absent`, `compare_and_swap`, `compare_and_delete` | implement `swap`; the old methods are derived from it |
+| implement `get_del` | implement `take`; `get_del` is derived from it |
+| list and scan methods required | optional, declared through `capabilities()` |
+
+- Logins no longer need lists. A backend that has them declares `Capabilities::LIST`; only the online list shared between instances uses it.
+- `swap` and `take` must not be retried inside the backend. The Redis backend no longer does so: after a lost reply the framework reads the key back. One-shot operations return a storage error instead of a wrong "already used".
+- `incr` / `decr` keep the expiry and reject non-integers; the memory backend used to drop the expiry and count from 0.
+- In the memory backend, `delete`, `exists`, `expire` and `ttl` no longer act on a list of the same name, as has always been the case on Redis.
+- Redis: marking an account offline left its online index behind; `list_range` with a limit of 0 returned one member; glob characters in the key prefix could make `clear()` and `scan()` match foreign keys.
+- `StorageError` is `#[non_exhaustive]`.
+- New crate `sa-token-storage-testkit`: conformance tests for backends, and fault injection for code that uses them.
+
+## 0.2.1 → 0.2.2 (unreleased)
+
+### Before you upgrade
+
+- **`/api/**` now matches by path segment** and no longer covers `/apixyz` or `/api-admin`. Paths that relied on the old behaviour are **no longer protected**: add them to `include`. Request paths are normalised, and ambiguous ones (`..`, invalid encoding) always require authentication.
+- **Rocket and Warp handlers need an explicit context**, otherwise `StpUtil::*_current` and the `#[sa_check_*]` macros report "not logged in". Use `routes![..].with_sa_token(&state)` in Rocket and `TokenData::scope` in Warp. Rocket previously passed the identity through a thread-local, so concurrent requests could see each other's. Warp's `sa_token_layer`, `sa_token_cleanup` and `with_sa_token_scope` are deprecated.
+- **Rust 1.101.0 or newer is required.**
+- **Banning an account now logs it out.** `disable` on the `login` service revokes every token and refresh token of the account, and lifting the ban does not bring them back. Bans on other services do not affect logins. Accounts banned before the upgrade keep their tokens until you ban them again.
+- **Logout, kick-out and replacement also revoke refresh tokens**, and banned accounts cannot refresh. Old refresh records carry no `login_type`; when it cannot be inferred reliably the refresh is refused and the user must log in again.
+- **Macros use the result the middleware produced for this request** instead of re-reading storage. A kick issued by another request takes effect on the next request; call `StpUtil::recheck_login()` in long-lived handlers.
+- **`StpUtil` prefers the manager that owns the current request**, falling back to the global one.
+- With `active_timeout` set, each token costs at most one extra write per `active_timeout / 4`, to record activity.
+- Rocket's `SaTokenGuard` only accepts valid tokens, where any string used to pass; `OptionalSaTokenGuard` yields `None` for invalid ones.
+- `RedisStorage::clear()` returns an error when the key prefix is empty instead of wiping the database.
+- Cookies written by the Gotham and Ntex adapters now carry `HttpOnly`, `Secure`, `Path` and the other configured attributes, which used to be dropped; Axum and Tonic now send `SameSite`. With `secure` enabled, browsers stop sending the cookie over plain HTTP.
+- Log lines carry a short fingerprint instead of the token, and `Debug` output hides tokens, keys and passwords. Use `as_str()` if you relied on `{:?}` to print a token.
+- `sa-token-storage-database` stays experimental and will not be extended, and its `mysql` feature, which never compiled, is gone.
+
+### Fixed
+
+- Refreshing changed `login_type` to `default` and dropped the device.
+- Renewal did not extend the account index or session, so the token could no longer be kicked; renewing concurrently with a kick brought the token back.
+- Concurrent logins overwrote each other's terminals; one token expiring could log out the whole account.
+- With an account-wide `logout_range`, exceeding the login limit also logged out the session that had just been created.
+- Rocket's `SaCheck*Fairing`s only rewrote the response, so rejected requests still ran their handler.
+- Plugin permission and role guards looked up grants under `default` for other login types.
+- The in-memory distributed session store could deadlock when saving and listing ran concurrently; the memory store could delete a value written just after the old one expired.
+- Redis: millisecond TTLs, no error below one second; compare operations tell a missing key from an empty string; list TTLs are only ever extended.
+
+---
+
 ## 1. Behaviour that can silently change production
 
 ### 1.1 `auto_renew` defaults to `false`
@@ -77,7 +187,7 @@ Handlers / adapters that want to emit the cookie must call `write_token_cookie` 
 | Direct `SaStorage` in services | `SaTokenDao` (`set_object` / `get_object` / `take_string` / `cas` / `list_*`) |
 | `sa-token-plugin-*-core` crates | `sa-token-plugin-common` (`SaTokenState`, rejection helpers) |
 | `PermissionChecker` / `RoleChecker` (if still imported) | `StpInterface` + `PermissionMatcher` via `AuthzService` |
-| `FrameworkAdapter` | `sa_token_adapter::plugin::SaTokenPlugin` |
+| `FrameworkAdapter` | none (`SaTokenPlugin` replaced it in 0.2 and is removed in 0.3) |
 | `StpUtil::init_manager` as the happy path | `StpUtil::try_init_manager` → `Result` (`AlreadyInitialized` is recoverable) |
 | `TokenGenerator::generate_*` returning `TokenValue` | `SaTokenResult<TokenValue>` |
 | `OnlineManager` methods returning `bool`/`usize` without I/O errors | `SaTokenResult<_>` |
@@ -151,7 +261,7 @@ SSO API request signing lives under `sso/sign.rs` (`RequestSign`).
 | `list_push` / `list_remove` | yes | yes | **Unsupported** |
 | `scan` | yes | yes | **Unsupported** |
 
-Do not use the database backend for nonce one-shot consume, online indexes, or multi-device lists until a later storage plan. This release does **not** extend `sa-token-storage-database` for those capabilities.
+Do not use the database backend for nonce one-shot consume, online indexes, or multi-device lists. It will not gain those capabilities; implement `SaStorage` to use another database.
 
 ---
 
@@ -180,6 +290,116 @@ Do not use the database backend for nonce one-shot consume, online indexes, or m
 
 <a id="简体中文"></a>
 # 简体中文
+
+## 0.2.2 → 0.3.0（开发中）
+
+### 升级步骤
+
+1. **先升级到 0.2.2，再升级到 0.3**，并让所有实例在一个 token 有效期内完成升级。升级窗口内不要在旧实例上踢账号或登出账号，它不会影响新实例签发的登录。
+2. 按下表修改 import 和构造代码，编译错误即为需要修改之处。
+3. 检查自定义的错误处理：状态码和拒绝条件有变化，见"行为变化"。
+
+### 登录态
+
+- **已有登录继续有效**，读取时自动迁移，不需要重新登录。使用 `fory` 序列化时同样有效。回滚到 0.2 会丢失升级后的登录。
+- 踢下线、登出、封禁后，access token 和 refresh token 都立即失效；多个实例并发登录、续期和踢下线时不会再漏掉。
+- 每个账号最多保留 256 个登录，超出时按 `overflow_logout_mode` 下线最旧的。用 `max_logins_per_account` 调整。
+- 新增 `manager.refresh(&refresh_token)`。`rotate_refresh_token(true)` 时每次刷新都更换 refresh token；默认不更换。
+- `RefreshTokenManager::store` 要求 access token 仍然有效，账号取自该 token。
+- 被撤销的 token 在 60 秒内不能用同一个值重新登录（只影响自己指定 token 值的场景）。
+
+### 模块移动
+
+| 0.2 | 0.3 |
+|---|---|
+| `sa_token_core::oauth2` | crate `sa-token-oauth2` |
+| `sa_token_core::sso`，feature `sso-http` | crate `sa-token-sso`，feature `http` |
+| `sa_token_core::{online, ws, distributed}` | crate `sa-token-online` |
+| `manager.with_online_manager(..)`、`with_distributed_manager(..)`、`with_distributed_online()` | 构建时 `.hook(online)`，WebSocket 用 `WsAuthManager::with_online` |
+| `sa_token_core::{sign, nonce, temp_token, same_token, http_basic}` | `sa_token_core::guard` 下的同名模块；常用类型仍可从根导入 |
+| `same_token::{get_token, check_token, is_valid}` | `StpUtil::{get_same_token, check_same_token, same_token}` |
+| `http_basic::check` | `StpUtil::check_http_basic(realm, account)` |
+| `router::process_auth` | `run_auth_flow`，或 `PendingAuth::extract(..)` 加 `.authenticate().await` |
+| `sa_token_core::prelude` | 弃用，从 crate 根导入 |
+| `sa-token-plugin-*-vN` | 弃用，只做转发；改用不带版本的插件 |
+| `sa-token-plugin-actix-web-v5`、`SaTokenPlugin` | 删除，原本没有实现 |
+| `sa_token_adapter::CountingStorage` | `sa_token_storage_testkit::CountingStorage` |
+
+### 配置
+
+- `SaTokenConfig` 的字段按用途分组：`config.timeout` → `config.token.timeout`，`config.is_concurrent` → `config.session.concurrent`，`config.jwt_secret_key` → `config.jwt.secret_key`，以此类推。**构建器方法和配置文件、环境变量中的名字都不变**，缺少的选项使用默认值。
+- 配置结构体标注了 `#[non_exhaustive]`，不能再用结构体字面量创建，请用构建器。公开枚举也做了标注，`match` 需要加 `_` 分支。
+- Manager 构建后不可变，`with_*` 方法弃用，改在构建器上设置。
+- `StpUtil::*_with_type` 弃用，改用 `StpUtil::stp_logic(login_type)?` 上的同名方法。
+
+### 请求上下文与插件
+
+- **上下文只能通过 `SaTokenContext::scope` 建立**，`set_current`、`clear` 已删除；测试可用 `SaTokenContext::builder()` 和 `sync_scope`。
+- 所有插件的状态码一致：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。**ntex、salvo、tide、axum 的权限和角色中间件，未登录时从 403 改为 401。** Tonic 返回真正的 gRPC 状态。
+- 提取器会拒绝"带了 token 但无效"的请求，以前可能放行。
+- Gotham 已弃用的 `AuthMiddleware` 现在会真正要求登录。
+- `SaTokenState.manager` 的类型由 `Arc<SaTokenManager>` 改为 `SaTokenManager`，克隆只增加一次引用计数。中间件结构体不再公开 `state`、`path_config` 字段。
+- 各插件的 `*RequestSnapshot`、`*CapturedRequest` 类型已删除；Warp 的拒绝类型统一为 `SaTokenRejection`；Rocket 的 `AuthError` 改为结构体，用 `reason()` 取原因。
+- 自定义的 `SaRequest` 实现无需修改，覆盖新增的 `header`、`cookie`、`query`、`path` 可以减少分配。
+
+### 在线用户
+
+- 踢下线时，每个被撤销的登录推送一条消息。
+- `OnlineUser` 新增 `login_uid` 字段。
+- 非默认账号体系在在线列表中的存储格式有变化，升级后旧的在线记录会自然过期。
+
+### 存储后端
+
+只影响自定义的 `SaStorage` 实现和直接调用存储的代码，已有数据不变。
+
+| 0.2 | 0.3 |
+|---|---|
+| `set(key, value, Option<Duration>)` | `set(key, value, Expiry)`；`Option<Duration>` 可用 `.into()` 转换 |
+| `expire(key, Duration) -> ()` | `expire(key, Expiry) -> bool`，返回键是否存在 |
+| `delete(key) -> ()` | `delete(key) -> bool` |
+| `mset(items, Option<Duration>)` | `mset(items, Expiry)` |
+| 实现 `set_if_absent`、`compare_and_swap`、`compare_and_delete` | 实现 `swap`，旧方法由它推导 |
+| 实现 `get_del` | 实现 `take`，`get_del` 由它推导 |
+| 必须实现列表和扫描 | 可选，用 `capabilities()` 声明 |
+
+- 登录不再需要列表。支持列表的后端用 `Capabilities::LIST` 声明，只有跨实例的在线列表会用到。
+- `swap` 和 `take` 不得在后端内部重试。Redis 后端已不再重试：响应丢失后由框架重新读取判断；一次性操作会返回存储错误，不再误报“已被使用”。
+- `incr` / `decr` 保留过期时间，并拒绝非整数；内存存储此前会丢掉过期时间，并从 0 开始计数。
+- 内存存储的 `delete`、`exists`、`expire`、`ttl` 不再作用于同名列表，与 Redis 一直以来的行为一致。
+- Redis：账号全部离线后在线索引残留；`list_range` 的 limit 为 0 时返回一个成员；键前缀含通配字符时，`clear()` 和 `scan()` 可能匹配到其他应用的键。
+- `StorageError` 标注 `#[non_exhaustive]`。
+- 新增 `sa-token-storage-testkit`：用于后端的一致性测试，以及用于调用方的故障注入。
+
+## 0.2.1 → 0.2.2（未发布）
+
+### 升级前必读
+
+- **`/api/**` 改为按路径段匹配**，不再命中 `/apixyz`、`/api-admin`。如果依赖旧行为保护这些路径，升级后它们**不再受保护**，请单独加入 `include`。同时会规范化请求路径，含 `..`、无效编码等有歧义的路径一律需要鉴权。
+- **Rocket、Warp 的处理函数需要显式建立上下文**，否则 `StpUtil::*_current` 和 `#[sa_check_*]` 宏返回未登录。Rocket 用 `routes![..].with_sa_token(&state)`，Warp 用 `TokenData::scope`。此前 Rocket 通过线程局部变量传递身份，并发时会读到其他请求的身份。Warp 的 `sa_token_layer`、`sa_token_cleanup`、`with_sa_token_scope` 已弃用。
+- **最低 Rust 版本提高到 1.101.0。**
+- **封禁账号会同时下线。** 对 `login` 服务调用 `disable` 会撤销该账号的全部 token 和 refresh token，解封后需重新登录；封禁其他服务不影响登录。升级前已被封禁的账号不会自动下线，需要重新封禁一次。
+- **登出、踢下线、顶下线会同时撤销 refresh token**；被封禁的账号不能刷新。旧的 refresh 记录没有 `login_type`，无法可靠推断时会拒绝刷新，用户需重新登录。
+- **宏采用中间件在本请求内的校验结果**，不再重复读存储。其他请求发起的踢下线要到下一次请求才生效；长连接请调用 `StpUtil::recheck_login()`。
+- **`StpUtil` 优先使用当前请求所属的 Manager**，没有请求上下文时才用全局实例。
+- 设置了 `active_timeout` 时，每个 token 每 `active_timeout / 4` 最多多一次写入，用于记录活跃时间。
+- Rocket 的 `SaTokenGuard` 只接受有效 token，此前任意字符串都能通过；`OptionalSaTokenGuard` 遇到无效 token 返回 `None`。
+- `RedisStorage::clear()` 在键前缀为空时返回错误，不再清空整个库。
+- Gotham、Ntex 适配器写 cookie 时会带上 `HttpOnly`、`Secure`、`Path` 等配置的属性，此前全部丢失；Axum、Tonic 会带上 `SameSite`。启用 `secure` 后，浏览器不再通过明文 HTTP 发送该 cookie。
+- 日志中的 token 改为短指纹，`Debug` 输出隐藏 token、密钥和密码。如果依赖 `{:?}` 打印 token，请改用 `as_str()`。
+- `sa-token-storage-database` 保持实验性，不再扩展，并移除从未能编译的 `mysql` feature。
+
+### 修复
+
+- 刷新后 `login_type` 被改成 `default`、设备信息丢失。
+- 续签 token 时没有延长账号索引和 Session，导致之后踢不下线；续签与踢下线并发时 token 复活。
+- 并发登录互相覆盖终端列表；单个 token 自然过期时误登出整个账号。
+- 登录数超限且 `logout_range` 为账号级时，刚登录的会话被一起下线。
+- Rocket 的 `SaCheckLoginFairing`、`SaCheckPermissionFairing`、`SaCheckRoleFairing` 只改写响应，被拒绝的请求仍会执行处理函数。
+- 插件的权限、角色守卫在非默认账号体系下按 `default` 查询授权。
+- 分布式 Session 的内存存储在写入与查询并发时可能死锁；内存存储可能误删旧值过期后刚写入的新值。
+- Redis：TTL 精确到毫秒，不足 1 秒不再报错；比较操作区分键不存在与空字符串；列表 TTL 只延长不缩短。
+
+---
 
 ## 1. 可能静默影响生产的行为
 
@@ -246,7 +466,7 @@ SaTokenConfig::builder()
 | 服务中直接握 `SaStorage` | `SaTokenDao`（`set_object` / `get_object` / `take_string` / `cas` / `list_*`） |
 | `sa-token-plugin-*-core` crate | `sa-token-plugin-common`（`SaTokenState`、rejection 辅助） |
 | `PermissionChecker` / `RoleChecker`（若仍在 import） | `StpInterface` + `PermissionMatcher`，经 `AuthzService` |
-| `FrameworkAdapter` | `sa_token_adapter::plugin::SaTokenPlugin` |
+| `FrameworkAdapter` | 无（0.2 改为 `SaTokenPlugin`，0.3 已删除） |
 | `StpUtil::init_manager` 作为主路径 | `StpUtil::try_init_manager` → `Result`（`AlreadyInitialized` 可恢复） |
 | `TokenGenerator::generate_*` 直接返回 `TokenValue` | `SaTokenResult<TokenValue>` |
 | `OnlineManager` 返回 `bool`/`usize` 且无 I/O 错误 | `SaTokenResult<_>` |
@@ -286,7 +506,7 @@ Actix / Rocket / Salvo / Gotham / Ntex 门面同样从 `sa-token-plugin-common` 
 | OAuth2 client secret | 落库 Argon2id PHC；公有客户端 PKCE |
 | `SsoClient::process_ticket` | 必须消费票据；HMAC 请求签名在 `sso/sign.rs`（`RequestSign`） |
 | `NonceManager` / `RefreshTokenManager` | `from_dao(Arc<SaTokenDao>)` |
-| `SaStorageDistributedStorage` | `from_dao`；仅在 `with_distributed_manager` 时登录接线 `DistributedSessionManager` |
+| `SaStorageDistributedStorage` | `from_dao`；0.3 起用 `.hook(..)` 接入登录流程 |
 | Manager 上的 `grant_repo()` | `#[deprecated]` — 请用 `authz_service()` |
 
 Dao **没有** `set_json`；用 `set_object` / `get_object`。配置错误类型是 `SaTokenError::ConfigError`，没有 `InvalidConfiguration`。
@@ -320,7 +540,7 @@ SSO 的 API 请求签名在 `sso/sign.rs`（`RequestSign`）。
 | `list_push` / `list_remove` | 是 | 是 | **不支持** |
 | `scan` | 是 | 是 | **不支持** |
 
-在后续存储专项完成前，不要用 database 后端做 nonce 一次性消费、在线索引或多端列表。本版本**不扩展** `sa-token-storage-database` 的这些能力。
+不要用 database 后端做登录、nonce 一次性消费、在线索引或多端列表，它不会再补充这些能力。需要使用其他数据库时，请自行实现 `SaStorage`。
 
 ---
 

@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -17,14 +16,13 @@ async-trait = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-http = { workspace = true }
 urlencoding = { workspace = true }
-base64 = "0.22.1"
+base64 = { workspace = true, optional = true }
 fory = { workspace = true, optional = true }
 
 [features]
 default = []
-fory = ["dep:fory"]
+fory = ["dep:fory", "dep:base64"]
 
 [package.metadata.docs.rs]
 all-features = true

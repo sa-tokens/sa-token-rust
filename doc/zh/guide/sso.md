@@ -2,12 +2,14 @@
 
 [English](/guide/sso.md) | 中文
 
+单点登录位于独立的 crate `sa-token-sso`（或根 crate 的 `sso` feature，路径为 `sa_token_rust::sso`）。
+
 `SsoServer` 发票据与统一登出；`SsoClient` 换票并建立本地登录；`SsoManager` 组合配置与两端；票据与会话经 Dao 持久化。
 
 ## 配置
 
 ```rust
-use sa_token_core::sso::SsoConfig;
+use sa_token_sso::SsoConfig;
 
 let cfg = SsoConfig::builder()
     .server_url("https://sso.example/sso")
@@ -22,10 +24,10 @@ let cfg = SsoConfig::builder()
 ## 服务端 SsoServer
 
 ```rust
-use sa_token_core::sso::SsoServer;
+use sa_token_sso::SsoServer;
 use std::sync::Arc;
 
-let server = SsoServer::new(Arc::new(manager)).with_config(&cfg);
+let server = SsoServer::new(manager.clone()).with_config(&cfg);
 
 // 登录成功后发 ticket
 let ticket = server.create_ticket("user_1".into(), "https://app.example".into()).await?;
@@ -43,16 +45,16 @@ let logout_urls = server.logout_with_slo("user_1").await?;
 ## 客户端 SsoClient
 
 ```rust
-use sa_token_core::sso::{LocalTicketChecker, SsoClient};
+use sa_token_sso::{LocalTicketChecker, SsoClient};
 use std::sync::Arc;
 
 let client = SsoClient::new(
-    Arc::new(manager.clone()),
+    manager.clone(),
     "https://sso.example/sso".into(),
     "https://app.example".into(),
 )
 .with_ticket_checker(Arc::new(LocalTicketChecker {
-    store: sa_token_core::sso::SsoTicketStore::new(manager.dao().clone(), cfg.ticket_timeout),
+    store: sa_token_sso::SsoTicketStore::new(manager.dao().clone(), cfg.ticket_timeout),
 }));
 
 let login_url = client.get_login_url();
@@ -61,12 +63,12 @@ let local_token = client.login_by_ticket(login_id).await?;
 client.handle_logout("user_1").await?;
 ```
 
-`LocalTicketChecker` 适合同进程或可直连 Server 的场景。跨网络验票用 `sso-http`。
+`LocalTicketChecker` 适合同进程或可直连 Server 的场景。跨网络验票用 feature `http`。
 
 ## SsoManager
 
 ```rust
-use sa_token_core::sso::SsoManager;
+use sa_token_sso::SsoManager;
 
 let sso = SsoManager::new(cfg)
     .with_server(Arc::new(server))
@@ -77,12 +79,12 @@ let _ = sso.client();
 sso.is_allowed_origin("https://app.example");
 ```
 
-## Feature：`sso-http`
+## Feature：`http`
 
-在 `sa-token-core` 上启用：
+在 `sa-token-sso` 上启用（根 crate 对应 `sso-http`）：
 
 ```toml
-sa-token-core = { version = "0.2.1", features = ["sso-http"] }
+sa-token-sso = { version = "0.2.1", features = ["http"] }
 ```
 
 提供：

@@ -9,16 +9,13 @@
 //! 4. 实现完整的认证流程
 
 use std::sync::Arc;
-use std::collections::HashMap;
 use axum::{
     Router,
     routing::{get, post},
     Json,
     extract::State,
-    response::{IntoResponse, Response},
-    http::StatusCode,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sa_token_plugin_axum::*;
 
 mod auth;

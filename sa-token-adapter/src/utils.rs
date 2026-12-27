@@ -1,8 +1,7 @@
 // Author: 金书记
 //
-// 中文 | English
-// 通用工具函数模块 | Common utility functions module
-//
+//! 解析请求头、Cookie 和查询参数的工具函数
+//! Helpers that parse headers, cookies and query parameters
 // 代码流程逻辑 | Code Flow Logic
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 //
@@ -46,6 +45,9 @@
 //
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use crate::context::CookieOptions;
 use std::collections::HashMap;
 
@@ -65,6 +67,7 @@ use std::collections::HashMap;
 /// let cookies = parse_cookies("session=abc123; user=john");
 /// assert_eq!(cookies.get("session"), Some(&"abc123".to_string()));
 /// ```
+#[must_use]
 pub fn parse_cookies(cookie_header: &str) -> HashMap<String, String> {
     let mut cookies = HashMap::new();
     for pair in cookie_header.split(';') {
@@ -92,6 +95,7 @@ pub fn parse_cookies(cookie_header: &str) -> HashMap<String, String> {
 /// let params = parse_query_string("name=John%20Doe&age=30");
 /// assert_eq!(params.get("name"), Some(&"John Doe".to_string()));
 /// ```
+#[must_use]
 pub fn parse_query_string(query: &str) -> HashMap<String, String> {
     let mut params = HashMap::new();
     for pair in query.split('&') {
@@ -106,8 +110,44 @@ pub fn parse_query_string(query: &str) -> HashMap<String, String> {
     params
 }
 
+/// 在 `Cookie` 头中查找一个值，只扫描、不分配。重名时取最后一个，与 [`parse_cookies`] 一致。
+/// Find one value in a `Cookie` header without allocating. The last duplicate wins, as in
+/// [`parse_cookies`].
+///
+/// ```
+/// use sa_token_adapter::utils::find_cookie;
+///
+/// assert_eq!(find_cookie("a=1; b=2", "b"), Some("2"));
+/// assert_eq!(find_cookie("a=1; b=2", "c"), None);
+/// ```
+#[must_use]
+pub fn find_cookie<'h>(cookie_header: &'h str, name: &str) -> Option<&'h str> {
+    cookie_header
+        .rsplit(';')
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+
+/// 在查询串中查找一个参数，只在需要解码时分配。重名时取最后一个，与 [`parse_query_string`] 一致。
+/// Find one query parameter, allocating only when it needs decoding. The last duplicate wins,
+/// as in [`parse_query_string`].
+///
+/// ```
+/// use sa_token_adapter::utils::find_query_param;
+///
+/// assert_eq!(find_query_param("a=1&b=x%20y", "b").as_deref(), Some("x y"));
+/// ```
+#[must_use]
+pub fn find_query_param<'q>(query: &'q str, name: &str) -> Option<Cow<'q, str>> {
+    query
+        .rsplit('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| urlencoding::decode(key).is_ok_and(|key| key == name))
+        .map(|(_, value)| urlencoding::decode(value).unwrap_or_default())
+}
+
 /// 中文 | English
-/// 从 CookieOptions 构建完整的 Set-Cookie 字符串 | Build complete Set-Cookie string from CookieOptions
+/// 从 `CookieOptions` 构建完整的 Set-Cookie 字符串 | Build complete Set-Cookie string from `CookieOptions`
 ///
 /// # 参数 | Parameters
 /// - `name`: Cookie 名称 | Cookie name
@@ -131,17 +171,18 @@ pub fn parse_query_string(query: &str) -> HashMap<String, String> {
 /// });
 /// // 结果: "session=abc123; Domain=example.com; Path=/; Max-Age=3600; HttpOnly; Secure; SameSite=Strict"
 /// ```
+#[must_use]
 pub fn build_cookie_string(name: &str, value: &str, options: CookieOptions) -> String {
-    let mut cookie = format!("{}={}", name, value);
+    let mut cookie = format!("{name}={value}");
 
     if let Some(domain) = options.domain {
-        cookie.push_str(&format!("; Domain={}", domain));
+        let _ = write!(cookie, "; Domain={domain}");
     }
     if let Some(path) = options.path {
-        cookie.push_str(&format!("; Path={}", path));
+        let _ = write!(cookie, "; Path={path}");
     }
     if let Some(max_age) = options.max_age {
-        cookie.push_str(&format!("; Max-Age={}", max_age));
+        let _ = write!(cookie, "; Max-Age={max_age}");
     }
     if options.http_only {
         cookie.push_str("; HttpOnly");
@@ -150,7 +191,7 @@ pub fn build_cookie_string(name: &str, value: &str, options: CookieOptions) -> S
         cookie.push_str("; Secure");
     }
     if let Some(same_site) = options.same_site {
-        cookie.push_str(&format!("; SameSite={}", same_site));
+        let _ = write!(cookie, "; SameSite={same_site}");
     }
 
     cookie
@@ -158,6 +199,7 @@ pub fn build_cookie_string(name: &str, value: &str, options: CookieOptions) -> S
 
 /// Strip a leading **`Bearer `** prefix only; return `None` if the string is not Bearer-shaped.
 /// 中文 | English：严格剥离 **`Bearer `** 前缀；非 Bearer 形式返回 **`None`**。
+#[must_use]
 pub fn strip_bearer_prefix(auth_header: &str) -> Option<String> {
     auth_header
         .strip_prefix("Bearer ")
@@ -166,6 +208,7 @@ pub fn strip_bearer_prefix(auth_header: &str) -> Option<String> {
 
 /// If `Bearer ` present, strip it; otherwise return **`s.trim()`** (same semantics as legacy per-plugin helpers).
 /// 若有 `Bearer ` 则剥离；否则返回 **`s.trim()`**（与历史上各 Web 插件本地 helper 语义一致）。
+#[must_use]
 pub fn extract_bearer_or_value(s: &str) -> String {
     strip_bearer_prefix(s).unwrap_or_else(|| s.trim().to_string())
 }
@@ -173,6 +216,7 @@ pub fn extract_bearer_or_value(s: &str) -> String {
 /// Alias of [`extract_bearer_or_value`] (alternate name in docs / migration plans).
 /// [`extract_bearer_or_value`] 的别名（文档 / 迁移 plan 用词）。
 #[inline]
+#[must_use]
 pub fn strip_bearer_or_passthrough(s: &str) -> String {
     extract_bearer_or_value(s)
 }
@@ -182,6 +226,7 @@ pub fn strip_bearer_or_passthrough(s: &str) -> String {
     since = "0.2.0",
     note = "use strip_bearer_prefix or extract_bearer_or_value"
 )]
+#[must_use]
 pub fn extract_bearer_token(auth_header: &str) -> Option<String> {
     strip_bearer_prefix(auth_header)
 }

@@ -1,10 +1,7 @@
 //! Online presence 经 login / kick 链路。
 
-mod common;
-
-use common::setup;
-use sa_token_core::SaTokenManager;
-use sa_token_core::online::{InMemoryPusher, OnlineManager};
+use sa_token_core::SaTokenConfig;
+use sa_token_online::{InMemoryPusher, OnlineManager};
 use sa_token_storage_memory::MemoryStorage;
 use std::sync::Arc;
 
@@ -14,8 +11,10 @@ async fn test_login_marks_online_kick_marks_offline() {
     let pusher = Arc::new(InMemoryPusher::new());
     let online_mgr = Arc::new(OnlineManager::new());
     online_mgr.register_pusher(pusher.clone()).await;
-    let mgr = SaTokenManager::new(storage, setup::default_config())
-        .with_online_manager(online_mgr.clone());
+    let mgr = SaTokenConfig::builder()
+        .storage(storage)
+        .hook(online_mgr.clone())
+        .build_local();
 
     let token = mgr.login("online_user").await.expect("login");
     assert!(

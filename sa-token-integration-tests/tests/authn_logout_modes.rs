@@ -1,4 +1,4 @@
-//! Phase2: logout 三模式 / StpInterface / switch_to 集成测试
+//! Phase2: logout 三模式 / `StpInterface` / `switch_to` 集成测试
 
 mod common;
 
@@ -29,8 +29,8 @@ impl StpInterface for MockStpInterface {
     }
 }
 
-fn mgr_with_config(config: SaTokenConfig) -> Arc<SaTokenManager> {
-    Arc::new(SaTokenManager::new(Arc::new(MemoryStorage::new()), config))
+fn mgr_with_config(config: SaTokenConfig) -> SaTokenManager {
+    SaTokenManager::new(Arc::new(MemoryStorage::new()), config)
 }
 
 #[tokio::test]
@@ -52,8 +52,10 @@ async fn replaced_marks_old_token_on_non_concurrent_login() {
 
 #[tokio::test]
 async fn stp_interface_provides_permissions_for_has_check() {
-    let mgr = SaTokenManager::new(Arc::new(MemoryStorage::new()), SaTokenConfig::default())
-        .with_stp_interface(Arc::new(MockStpInterface));
+    let mgr = SaTokenConfig::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .stp_interface(Arc::new(MockStpInterface))
+        .build_local();
     let perms = mgr.get_permissions("any").await.expect("perms");
     assert!(perms.contains(&"from:interface".to_string()));
     let roles = mgr.get_roles("any").await.expect("roles");
@@ -65,25 +67,27 @@ async fn stp_interface_provides_permissions_for_has_check() {
 #[tokio::test]
 async fn switch_to_overrides_and_end_switch_restores() {
     let mgr = mgr_with_config(SaTokenConfig::default());
-    let _init = StpUtil::try_init_manager((*mgr).clone());
+    let _init = StpUtil::try_init_manager(mgr.clone());
     let token = mgr.login("real_user").await.expect("login");
     let ctx = sa_token_core::SaTokenContext::builder()
         .token(token.clone())
         .login_id("real_user")
         .build();
-    sa_token_core::SaTokenContext::set_current(ctx);
-    StpUtil::switch_to("temp_user");
-    assert_eq!(
-        StpUtil::get_login_id_as_string().await.expect("switched"),
-        "temp_user"
-    );
-    StpUtil::end_switch();
-    // end_switch 后上下文 login_id 必须恢复
-    assert_eq!(
-        StpUtil::get_login_id_as_string().await.expect("restored"),
-        "real_user"
-    );
-    assert!(!StpUtil::is_switch());
+    sa_token_core::SaTokenContext::scope(ctx, async {
+        StpUtil::switch_to("temp_user");
+        assert_eq!(
+            StpUtil::get_login_id_as_string().await.expect("switched"),
+            "temp_user"
+        );
+        StpUtil::end_switch();
+        // end_switch 后上下文 login_id 必须恢复
+        assert_eq!(
+            StpUtil::get_login_id_as_string().await.expect("restored"),
+            "real_user"
+        );
+        assert!(!StpUtil::is_switch());
+    })
+    .await;
     assert_eq!(
         mgr.get_token_info(&token)
             .await
@@ -92,7 +96,6 @@ async fn switch_to_overrides_and_end_switch_restores() {
             .as_ref(),
         "real_user"
     );
-    sa_token_core::SaTokenContext::clear();
 }
 
 #[tokio::test]

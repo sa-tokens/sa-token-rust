@@ -35,20 +35,31 @@ let config = PathAuthConfig::new()
 | 模式 | 含义 |
 |------|------|
 | `/**` | 全部路径 |
-| `/api/**` | 以 `/api` 为前缀 |
+| `/api/**` | `/api` 本身及其下所有层级，**不**匹配 `/apixyz` |
 | `/api/*` | `/api` 下仅一层（`/api/user` 命中，`/api/a/b` 不命中） |
 | `*.html` | 以 `.html` 结尾 |
 | `/exact` | 精确匹配 |
+
+匹配前会规范化请求路径：解码百分号编码、合并重复斜杠、去掉末尾斜杠。规则有歧义时一律偏向鉴权：
+
+- 原始路径与规范化路径**任一**命中 `include` 即需要鉴权；**两者都**命中 `exclude` 才放行。
+- 编码无效、含 `.` / `..` 段、或把 `/`、`\` 藏在编码里的路径，只要配置了 `include` 就需要鉴权。
+
+::: warning 0.2.2 行为变化
+此前 `/api/**` 按字符串前缀匹配，会连带命中 `/apixyz`、`/api-admin`。如果你依赖这一点来保护这些路径，升级后它们**不再受保护**，请单独加入 `include`。反过来，`exclude("/public/**")` 也不再放行 `/public-admin`。
+:::
 
 ## run_auth_flow
 
 各框架 Layer / Middleware 内部调用同一流水线：
 
 ```text
-extract_token_from(req, config)
-  → process_auth(path, token, PathAuthConfig?, manager)
-  → create_context → AuthFlowResult
+PendingAuth::extract(&req, &manager, PathAuthConfig?)   同步：取凭证、判定路径规则，不访问存储
+  → authenticate().await                                校验 token，最多读一次存储
+  → AuthFlowResult::run(next)                           在请求上下文中执行后续处理
 ```
+
+`run_auth_flow` 是前两步的合并。处理函数里的宏、提取器和 `StpUtil` 复用这次校验的结果，不再读存储；需要重新确认时调用 `StpUtil::recheck_login()`。
 
 ```rust
 use sa_token_core::router::run_auth_flow;

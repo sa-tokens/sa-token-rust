@@ -38,11 +38,13 @@ impl std::fmt::Debug for StorageStpInterface {
 
 impl StorageStpInterface {
     /// 由授权仓储构造 | Build from the grant repository
+    #[must_use]
     pub fn new(grant_repo: Arc<GrantRepo>) -> Self {
         Self { grant_repo }
     }
 
     /// 底层仓储引用 | Underlying repository reference
+    #[must_use]
     pub fn grant_repo(&self) -> &Arc<GrantRepo> {
         &self.grant_repo
     }

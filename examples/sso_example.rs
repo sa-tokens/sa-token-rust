@@ -18,7 +18,10 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-use sa_token_core::{SaTokenConfig, SsoClient, SsoConfig, SsoManager, SsoServer};
+use sa_token_core::SaTokenConfig;
+use sa_token_sso::{
+    LocalTicketChecker, SsoClient, SsoConfig, SsoManager, SsoServer, SsoTicketStore,
+};
 use sa_token_storage_memory::MemoryStorage;
 use std::sync::Arc;
 
@@ -34,14 +37,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 创建 SaTokenManager | Create SaTokenManager
     let manager = SaTokenConfig::builder()
         .storage(storage.clone())
-        .timeout(7200)  // 2小时 Token 超时 | 2-hour Token timeout
+        .timeout(7200) // 2小时 Token 超时 | 2-hour Token timeout
         .build();
 
     // ========================================
     // 步骤 1: SSO 配置与服务端 | Step 1: SSO Config and Server
     // ========================================
     println!("Step 1: Create SSO Server");
-    let manager = Arc::new(manager);
 
     let sso_config = SsoConfig::builder()
         .server_url("http://sso.example.com/auth") // SSO 服务端 URL | SSO Server URL
@@ -64,9 +66,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 步骤 2: 创建 SSO 客户端 | Step 2: Create SSO Clients
     // ========================================
     println!("Step 2: Create SSO Clients");
-    let ticket_store =
-        sa_token_core::SsoTicketStore::new(manager.dao().clone(), sso_config.ticket_timeout);
-    let local_checker = Arc::new(sa_token_core::LocalTicketChecker {
+    let ticket_store = SsoTicketStore::new(manager.dao().clone(), sso_config.ticket_timeout);
+    let local_checker = Arc::new(LocalTicketChecker {
         store: ticket_store,
     });
 
@@ -135,11 +136,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .validate_ticket(&ticket1.ticket_id, "http://app1.example.com")
         .await?;
 
-    println!("Ticket validated successfully: {}", login_id1);
+    println!("Ticket validated successfully: {login_id1}");
 
     // 3. 创建本地会话 | Create local session
     let token1 = client1.login_by_ticket(login_id1.clone()).await?;
-    println!("App1 local session created: {}", token1);
+    println!("App1 local session created: {token1}");
 
     // ========================================
     // 场景 2: 用户访问应用2（SSO 生效）| Scenario 2: User accesses App2 (SSO in action)
@@ -149,7 +150,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 检查用户是否已登录 SSO Server | Check if user is already logged in SSO Server
     let is_logged_in = sso_server.is_logged_in(user_id).await;
-    println!("User already logged in SSO Server: {}", is_logged_in);
+    println!("User already logged in SSO Server: {is_logged_in}");
 
     // 直接创建票据，无需再次登录！| Directly create ticket, no re-login required!
     let ticket2 = sso_server
@@ -165,7 +166,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     let token2 = client2.login_by_ticket(login_id2.clone()).await?;
-    println!("App2 local session created: {}", token2);
+    println!("App2 local session created: {token2}");
 
     // ========================================
     // 场景 3: 用户访问应用3 | Scenario 3: User accesses App3
@@ -182,7 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
 
     let token3 = client3.login_by_ticket(login_id3.clone()).await?;
-    println!("App3 local session created: {}", token3);
+    println!("App3 local session created: {token3}");
 
     println!("\nScenario 4: Check SSO Session");
     println!("{}", "-".repeat(60));
@@ -218,7 +219,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("All local sessions cleared");
 
     let is_still_logged_in = sso_server.check_session(user_id).await;
-    println!("User still logged in: {}", is_still_logged_in);
+    println!("User still logged in: {is_still_logged_in}");
 
     println!("\nScenario 6: Ticket Expiration");
     println!("{}", "-".repeat(60));
@@ -237,16 +238,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .validate_ticket(&expired_ticket.ticket_id, "http://app1.example.com")
         .await
     {
-        Ok(id) => println!("Ticket validated: {}", id),
-        Err(e) => println!("Ticket validation failed: {}", e),
+        Ok(id) => println!("Ticket validated: {id}"),
+        Err(e) => println!("Ticket validation failed: {e}"),
     }
 
     match sso_server
         .validate_ticket(&expired_ticket.ticket_id, "http://app1.example.com")
         .await
     {
-        Ok(id) => println!("Second validation: {}", id),
-        Err(e) => println!("Second validation failed (ticket already used): {}", e),
+        Ok(id) => println!("Second validation: {id}"),
+        Err(e) => println!("Second validation failed (ticket already used): {e}"),
     }
 
     println!("\nScenario 7: Cross-Domain Support");
@@ -291,7 +292,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
     {
         Ok(_) => println!("Validation succeeded (unexpected)"),
-        Err(e) => println!("Service mismatch detected: {}", e),
+        Err(e) => println!("Service mismatch detected: {e}"),
     }
 
     println!("\nScenario 10: Cleanup Expired Tickets");
@@ -300,7 +301,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for i in 1..=5 {
         let _ = sso_server
             .create_ticket(
-                format!("temp_user_{}", i),
+                format!("temp_user_{i}"),
                 "http://app1.example.com".to_string(),
             )
             .await;

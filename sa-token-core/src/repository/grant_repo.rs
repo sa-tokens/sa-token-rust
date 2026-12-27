@@ -23,7 +23,7 @@
 
 use std::sync::Arc;
 
-use crate::dao::SaTokenDao;
+use crate::dao::{Mutation, SaTokenDao, TtlRule};
 use crate::error::SaTokenResult;
 
 /// 权限 / 角色数据仓储（纯存储）| Permission and role repository (storage only)
@@ -45,6 +45,7 @@ impl GrantRepo {
     ///
     /// Only `dao` is needed: key building and serialization are funnelled through
     /// `SaTokenDao`, while caching and precedence belong to `AuthzService`.
+    #[must_use]
     pub fn new(dao: Arc<SaTokenDao>) -> Self {
         Self { dao }
     }
@@ -59,6 +60,40 @@ impl GrantRepo {
     #[inline]
     fn role_key(&self, login_type: &str, login_id: &str) -> String {
         self.dao.keys().role(login_type, login_id)
+    }
+
+    /// 原子追加，已存在时不写入 | Atomic append; writes nothing when present
+    async fn add(&self, key: &str, item: &str) -> SaTokenResult<()> {
+        self.dao
+            .mutate_object::<Vec<String>, _>(key, None, |slot| {
+                let list = slot.get_or_insert_default();
+                if list.iter().any(|have| have == item) {
+                    return Ok(Mutation::Skip);
+                }
+                list.push(item.to_string());
+                Ok(Mutation::Put(TtlRule::Exact(None)))
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// 原子移除，不存在时不写入 | Atomic removal; writes nothing when absent
+    async fn remove(&self, key: &str, item: &str) -> SaTokenResult<()> {
+        self.dao
+            .mutate_object::<Vec<String>, _>(key, None, |slot| {
+                let Some(list) = slot else {
+                    return Ok(Mutation::Skip);
+                };
+                let before = list.len();
+                list.retain(|have| have != item);
+                Ok(if list.len() == before {
+                    Mutation::Skip
+                } else {
+                    Mutation::Put(TtlRule::Exact(None))
+                })
+            })
+            .await?;
+        Ok(())
     }
 
     // ==================== 权限 | Permissions ====================
@@ -97,13 +132,8 @@ impl GrantRepo {
         login_id: &str,
         permission: String,
     ) -> SaTokenResult<()> {
-        let key = self.permission_key(login_type, login_id);
-        let mut list = self.dao.get_string_list(&key).await?;
-        if !list.contains(&permission) {
-            list.push(permission);
-            self.dao.set_string_list(&key, &list, None).await?;
-        }
-        Ok(())
+        self.add(&self.permission_key(login_type, login_id), &permission)
+            .await
     }
 
     /// 移除单个权限（不存在时不写存储）| Remove one permission, no write when absent
@@ -113,14 +143,8 @@ impl GrantRepo {
         login_id: &str,
         permission: &str,
     ) -> SaTokenResult<()> {
-        let key = self.permission_key(login_type, login_id);
-        let mut list = self.dao.get_string_list(&key).await?;
-        let before = list.len();
-        list.retain(|p| p != permission);
-        if list.len() != before {
-            self.dao.set_string_list(&key, &list, None).await?;
-        }
-        Ok(())
+        self.remove(&self.permission_key(login_type, login_id), permission)
+            .await
     }
 
     /// 清空权限（直接删键）| Clear permissions by deleting the key
@@ -158,13 +182,7 @@ impl GrantRepo {
         login_id: &str,
         role: String,
     ) -> SaTokenResult<()> {
-        let key = self.role_key(login_type, login_id);
-        let mut list = self.dao.get_string_list(&key).await?;
-        if !list.contains(&role) {
-            list.push(role);
-            self.dao.set_string_list(&key, &list, None).await?;
-        }
-        Ok(())
+        self.add(&self.role_key(login_type, login_id), &role).await
     }
 
     /// 移除单个角色 | Remove one role
@@ -174,14 +192,8 @@ impl GrantRepo {
         login_id: &str,
         role: &str,
     ) -> SaTokenResult<()> {
-        let key = self.role_key(login_type, login_id);
-        let mut list = self.dao.get_string_list(&key).await?;
-        let before = list.len();
-        list.retain(|r| r != role);
-        if list.len() != before {
-            self.dao.set_string_list(&key, &list, None).await?;
-        }
-        Ok(())
+        self.remove(&self.role_key(login_type, login_id), role)
+            .await
     }
 
     /// 清空角色（直接删键）| Clear roles by deleting the key

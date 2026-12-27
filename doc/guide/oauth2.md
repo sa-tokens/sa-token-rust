@@ -2,6 +2,12 @@
 
 English | [中文](/zh/guide/oauth2.md)
 
+OAuth2 lives in its own crate, `sa-token-oauth2` (or the `oauth2` feature of the root crate, as `sa_token_rust::oauth2`).
+
+```toml
+sa-token-oauth2 = "0.2.1"
+```
+
 `OAuth2Manager` covers authorization-code, refresh, password, and client-credentials flows. State is persisted through `SaTokenDao`. You can share Dao / key prefix with an existing `SaTokenManager`.
 
 ## When to use
@@ -13,7 +19,7 @@ English | [中文](/zh/guide/oauth2.md)
 ## Create the manager
 
 ```rust
-use sa_token_core::oauth2::OAuth2Manager;
+use sa_token_oauth2::OAuth2Manager;
 use sa_token_core::SaTokenManager;
 
 // Align Dao with an existing Manager (recommended)
@@ -29,7 +35,7 @@ let oauth = OAuth2Manager::from_manager(&manager)
 Secrets are stored as Argon2 PHC. At registration you may set plaintext `client_secret` (in-memory only, not serialized) or a ready `client_secret_hash`.
 
 ```rust
-use sa_token_core::oauth2::OAuth2Client;
+use sa_token_oauth2::OAuth2Client;
 
 let client = OAuth2Client {
     client_id: "web-app".into(),
@@ -52,7 +58,7 @@ Public clients: `public_client = true`, no secret; authorization-code **requires
 ## Authorization code + PKCE
 
 ```rust
-use sa_token_core::oauth2::{PkceChallenge, TokenIssueRequest};
+use sa_token_oauth2::{PkceChallenge, TokenIssueRequest};
 
 let pkce = PkceChallenge::from_verifier_s256(&code_verifier)?;
 let code = oauth
@@ -87,7 +93,7 @@ Implement `PasswordVerifier` and attach it:
 
 ```rust
 use async_trait::async_trait;
-use sa_token_core::oauth2::PasswordVerifier;
+use sa_token_oauth2::PasswordVerifier;
 use sa_token_core::{SaTokenError, SaTokenResult};
 use std::sync::Arc;
 
@@ -133,6 +139,7 @@ oauth.revoke_token(&token.access_token).await?;
 
 | Topic | Note |
 |-------|------|
+| Bans | Banning an account does **not** revoke its OAuth2 tokens; call `revoke_token` where needed |
 | Dao | Prefer `from_manager` / `from_dao` so keys stay aligned |
 | PKCE | Required for public clients; `with_require_pkce(true)` forces it for confidential clients too |
 | Secrets | Storage keeps hashes; use `verify_client` for checks |

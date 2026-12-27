@@ -25,7 +25,7 @@ SaTokenConfig::builder()
     .try_build()?;
 ```
 
-也可在 Manager 上注入自定义 `PermissionMatcher`（见 `with_permission_matcher` / `with_role_matcher`）。
+也可在构建时用 `.permission_matcher(..)` / `.role_matcher(..)` 注入自定义 `PermissionMatcher`。
 
 ## has_* vs check_*
 
@@ -44,7 +44,7 @@ StpUtil::has_all_permissions("10001", &["user:add", "user:list"]).await;
 StpUtil::has_any_permission("10001", &["admin:all", "user:add"]).await;
 ```
 
-别名：`has_permissions_and` ≡ `has_all_permissions`；`has_permissions_or` ≡ `has_any_permission`。
+旧别名 `has_permissions_and` / `has_permissions_or` 自 0.3 弃用。
 
 ## 宏 `sa_check_*`
 

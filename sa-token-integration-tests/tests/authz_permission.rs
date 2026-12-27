@@ -1,4 +1,11 @@
-//! P0: Permission / Role checking — unique login_id，失败匹配错误变体。
+//! P0: Permission / Role checking — unique `login_id`，失败匹配错误变体。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test helpers fail by panicking"
+)]
 
 mod common;
 
@@ -104,13 +111,13 @@ async fn test_permission_wildcard_star_vs_double_star() {
 
 #[tokio::test]
 #[serial]
-async fn test_has_permissions_and_or() {
+async fn test_has_all_permissions_or() {
     let id = setup::unique_login_id("andor");
     setup_user_with_perms(&id, vec!["user:read", "user:write"]).await;
-    assert!(StpUtil::has_permissions_and(&id, &["user:read", "user:write"]).await);
-    assert!(!StpUtil::has_permissions_and(&id, &["user:read", "user:delete"]).await);
-    assert!(StpUtil::has_permissions_or(&id, &["user:read", "user:delete"]).await);
-    assert!(!StpUtil::has_permissions_or(&id, &["admin:panel", "user:delete"]).await);
+    assert!(StpUtil::has_all_permissions(&id, &["user:read", "user:write"]).await);
+    assert!(!StpUtil::has_all_permissions(&id, &["user:read", "user:delete"]).await);
+    assert!(StpUtil::has_any_permission(&id, &["user:read", "user:delete"]).await);
+    assert!(!StpUtil::has_any_permission(&id, &["admin:panel", "user:delete"]).await);
 }
 
 #[tokio::test]
@@ -118,8 +125,8 @@ async fn test_has_permissions_and_or() {
 async fn test_empty_permissions_and_or_contract() {
     let id = setup::unique_login_id("empty");
     setup_user_with_perms(&id, vec!["user:read"]).await;
-    assert!(StpUtil::has_permissions_and(&id, &[]).await);
-    assert!(!StpUtil::has_permissions_or(&id, &[]).await);
+    assert!(StpUtil::has_all_permissions(&id, &[]).await);
+    assert!(!StpUtil::has_any_permission(&id, &[]).await);
 }
 
 #[tokio::test]

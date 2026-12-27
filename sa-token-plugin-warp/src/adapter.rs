@@ -1,132 +1,164 @@
-// Author: 金书记
-//
-// 中文 | English
-// Warp 请求/响应适配器 | Warp request/response adapters
+//! 请求与响应的适配 | Request and response adapters
 
-use sa_token_adapter::{CookieOptions, SaRequest, SaResponse, build_cookie_string, utils};
+use std::borrow::Cow;
+use std::net::SocketAddr;
+
+use sa_token_adapter::context::{CookieOptions, SaResponse};
+use sa_token_adapter::utils::build_cookie_string;
+use sa_token_plugin_common::{RequestView, impl_sa_request};
 use serde::Serialize;
-use warp_03::http::{HeaderMap, Response, StatusCode};
-use warp_03::hyper::body::Bytes;
+use warp::http::{HeaderMap, HeaderName, HeaderValue, Response, StatusCode, header};
+use warp::hyper::body::Bytes;
 
-/// 中文 | English
-/// Warp 请求适配器 | Warp request adapter
+/// 借用请求的各部分，实现 `SaRequest`。
+/// Borrows the parts of a request and implements `SaRequest`.
+#[derive(Clone, Copy)]
 pub struct WarpRequestAdapter<'a> {
     headers: &'a HeaderMap,
     query: &'a str,
+    path: &'a str,
+    method: &'a str,
+    remote: Option<SocketAddr>,
+}
+
+impl std::fmt::Debug for WarpRequestAdapter<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 请求头可能含有凭证 | Headers may carry credentials
+        f.debug_struct("WarpRequestAdapter")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> WarpRequestAdapter<'a> {
-    /// 中文 | English
-    /// 创建新的请求适配器 | Create a new request adapter
-    pub fn new(headers: &'a HeaderMap, query: &'a str) -> Self {
-        Self { headers, query }
+    /// 由请求头和原始查询串构造；没有查询串时传空串。
+    /// Build from headers and the raw query string, empty when there is none.
+    #[must_use]
+    pub const fn new(headers: &'a HeaderMap, query: &'a str) -> Self {
+        Self {
+            headers,
+            query,
+            path: "",
+            method: "",
+            remote: None,
+        }
+    }
+
+    /// 设置请求路径，路径规则需要它 | Set the path, which path rules need
+    #[must_use]
+    pub const fn with_path(mut self, path: &'a str) -> Self {
+        self.path = path;
+        self
+    }
+
+    /// 设置 HTTP 方法 | Set the HTTP method
+    #[must_use]
+    pub const fn with_method(mut self, method: &'a str) -> Self {
+        self.method = method;
+        self
+    }
+
+    /// 设置对端地址 | Set the peer address
+    #[must_use]
+    pub const fn with_remote(mut self, remote: Option<SocketAddr>) -> Self {
+        self.remote = remote;
+        self
     }
 }
 
-impl<'a> SaRequest for WarpRequestAdapter<'a> {
-    fn get_header(&self, name: &str) -> Option<String> {
+impl RequestView for WarpRequestAdapter<'_> {
+    fn header_values<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
         self.headers
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string())
+            .get_all(name)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
     }
 
-    fn get_cookie(&self, name: &str) -> Option<String> {
-        // Warp 中 Cookie 通常从 Header 中解析 | In Warp, cookies are usually parsed from headers
-        if let Some(cookie_header) = self.headers.get("cookie")
-            && let Ok(cookie_str) = cookie_header.to_str()
-        {
-            let cookies = utils::parse_cookies(cookie_str);
-            return cookies.get(name).map(|s| s.to_string());
-        }
-        None
+    fn raw_query(&self) -> Option<&str> {
+        Some(self.query)
     }
 
-    fn get_param(&self, name: &str) -> Option<String> {
-        if !self.query.is_empty() {
-            let params = utils::parse_query_string(self.query);
-            return params.get(name).map(|s| s.to_string());
-        }
-        None
+    fn raw_path(&self) -> &str {
+        self.path
     }
 
-    fn get_path(&self) -> String {
-        // Warp 中需要从外部传入 | In Warp, this needs to be passed from outside
-        String::new()
+    fn method_name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(self.method)
     }
 
-    fn get_method(&self) -> String {
-        // Warp 中需要从外部传入 | In Warp, this needs to be passed from outside
-        String::new()
-    }
-
-    fn get_client_ip(&self) -> Option<String> {
-        // 从常见的代理头中获取 IP | Get IP from common proxy headers
-        self.get_header("x-forwarded-for")
-            .or_else(|| self.get_header("x-real-ip"))
+    fn remote_ip(&self) -> Option<String> {
+        self.remote.map(|addr| addr.ip().to_string())
     }
 }
 
-/// 中文 | English
-/// Warp 响应适配器 | Warp response adapter
+impl_sa_request!([] WarpRequestAdapter<'_>);
+
+/// 收集响应内容，最后用 [`build`](Self::build) 生成响应。
+/// Collects a response and produces it with [`build`](Self::build).
+#[derive(Debug, Default)]
 pub struct WarpResponseAdapter {
     status: StatusCode,
-    headers: Vec<(String, String)>,
-    body: Option<String>,
+    headers: HeaderMap,
+    body: Bytes,
 }
 
 impl WarpResponseAdapter {
-    /// 中文 | English
-    /// 创建新的响应适配器 | Create a new response adapter
+    /// 创建状态为 200 的空响应 | Create an empty response with status 200
+    #[must_use]
     pub fn new() -> Self {
-        Self {
-            status: StatusCode::OK,
-            headers: Vec::new(),
-            body: None,
-        }
+        Self::default()
     }
 
-    /// 中文 | English
-    /// 构建 Warp Response | Build Warp Response
+    /// 生成响应 | Produce the response
+    #[must_use]
     pub fn build(self) -> Response<Bytes> {
-        let mut builder = Response::builder().status(self.status);
-
-        for (name, value) in self.headers {
-            builder = builder.header(name, value);
-        }
-
-        let body = self.body.unwrap_or_default();
-        builder.body(Bytes::from(body)).unwrap_or_default()
-    }
-}
-
-impl Default for WarpResponseAdapter {
-    fn default() -> Self {
-        Self::new()
+        let mut response = Response::new(self.body);
+        *response.status_mut() = self.status;
+        *response.headers_mut() = self.headers;
+        response
     }
 }
 
 impl SaResponse for WarpResponseAdapter {
     fn set_header(&mut self, name: &str, value: &str) {
-        self.headers.push((name.to_string(), value.to_string()));
+        if let Ok(name) = HeaderName::try_from(name)
+            && let Ok(value) = HeaderValue::try_from(value)
+        {
+            self.headers.insert(name, value);
+        }
     }
 
     fn set_cookie(&mut self, name: &str, value: &str, options: CookieOptions) {
-        let cookie_string = build_cookie_string(name, value, options);
-        self.set_header("Set-Cookie", &cookie_string);
+        // 追加而不是替换，保留先前写入的 cookie | Append, keeping cookies set earlier
+        if let Ok(cookie) = HeaderValue::try_from(build_cookie_string(name, value, options)) {
+            self.headers.append(header::SET_COOKIE, cookie);
+        }
     }
 
     fn set_status(&mut self, status: u16) {
-        if let Ok(status_code) = StatusCode::from_u16(status) {
-            self.status = status_code;
+        if let Ok(status) = StatusCode::from_u16(status) {
+            self.status = status;
         }
     }
 
     fn set_json_body<T: Serialize>(&mut self, body: T) -> Result<(), serde_json::Error> {
-        let json = serde_json::to_string(&body)?;
-        self.body = Some(json);
-        self.headers
-            .push(("Content-Type".to_string(), "application/json".to_string()));
+        self.body = serde_json::to_vec(&body)?.into();
+        self.set_header("content-type", "application/json");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookies_do_not_replace_each_other() {
+        let mut adapter = WarpResponseAdapter::new();
+        adapter.set_cookie("other", "1", CookieOptions::default());
+        adapter.set_cookie("sa-token", "abc", CookieOptions::default());
+        let response = adapter.build();
+        let cookies: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
+        assert_eq!(cookies, ["other=1", "sa-token=abc"]);
     }
 }

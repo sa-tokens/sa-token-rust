@@ -10,12 +10,10 @@
 //! 3. 使用认证宏 / Use authentication macros
 //! 4. 实现完整的认证流程 / Implement complete authentication flow
 
-use std::future::Future;
 use actix_web::{
     web, App, HttpServer, Responder,
     middleware::Logger,
 };
-use tracing::log;
 use sa_token_plugin_actix_web::*;
 
 mod auth;
@@ -23,7 +21,6 @@ mod stp_util_demo;
 mod conf;
 
 use auth::*;
-use sa_token_plugin_actix_web::error::SaTokenResult;
 
 #[actix_web::main]
 async fn main() -> anyhow::Result<()> {

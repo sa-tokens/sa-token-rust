@@ -22,7 +22,7 @@ pub struct RedisConfig {
 /// If Redis configuration is provided, use Redis storage
 /// 否则使用内存存储
 /// Otherwise use memory storage
-pub async fn init_sa_token(redis_config: Option<&RedisConfig>) -> Result<Arc<SaTokenManager>> {
+pub async fn init_sa_token(redis_config: Option<&RedisConfig>) -> Result<SaTokenManager> {
     // 创建配置构建器
     // Create configuration builder
     let mut config_builder = SaTokenConfig::builder()
@@ -37,12 +37,9 @@ pub async fn init_sa_token(redis_config: Option<&RedisConfig>) -> Result<Arc<SaT
         #[cfg(feature = "redis")]
         {
             use sa_token_plugin_actix_web::RedisStorage;
-            use sa_token_storage_redis::RedisConfig;
-            
-            let redis_storage = RedisStorage::new(RedisConfig {
-                url: _redis_cfg.url.clone(),
-                prefix: _redis_cfg.prefix.clone().unwrap_or_default(),
-            }).await?;
+
+            let prefix = _redis_cfg.prefix.clone().unwrap_or_default();
+            let redis_storage = RedisStorage::new(&_redis_cfg.url, prefix).await?;
             
             config_builder = config_builder.storage(Arc::new(redis_storage));
             tracing::info!("使用 Redis 存储: {}", _redis_cfg.url);
@@ -67,5 +64,5 @@ pub async fn init_sa_token(redis_config: Option<&RedisConfig>) -> Result<Arc<SaT
     // Build SaTokenManager
     let manager = config_builder.build();
     
-    Ok(Arc::new(manager))
+    Ok(manager)
 }

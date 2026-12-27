@@ -1,24 +1,10 @@
-// Author: 金书记
-//
 //! JWT (JSON Web Token) 使用示例
 //!
 //! 演示 sa-token 的完整 JWT 功能
 //!
-//! ## 导入方式
-//!
-//! ### 方式1: 独立使用核心库（本示例）
-//! ```ignore
-//! use sa_token_core::{JwtManager, JwtClaims, JwtAlgorithm, ...};
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）
-//! 如果你在 Web 项目中使用，只需一行导入：
-//! ```toml
-//! [dependencies]
-//! sa-token-plugin-axum = "0.1.3"  // 默认包含所有功能
-//! ```
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // JWT 相关类型已重新导出！
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example jwt_example
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -66,7 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 生成 JWT Token
     let jwt_token = jwt_manager.generate(&claims)?;
     println!("生成的 JWT Token:");
-    println!("{}\n", jwt_token);
+    println!("{jwt_token}\n");
 
     // 验证并解析 JWT Token
     let decoded_claims = jwt_manager.validate(&jwt_token)?;
@@ -137,7 +123,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         jwt_manager
             .validate(&short_token)?
             .remaining_time()
-            .unwrap()
+            .ok_or("token never expires")?
     );
 
     // 刷新 Token（延长2小时）
@@ -148,7 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         jwt_manager
             .validate(&refreshed_token)?
             .remaining_time()
-            .unwrap()
+            .ok_or("token never expires")?
     );
 
     // ========================================
@@ -176,7 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!("  ✓ 验证通过");
                 }
             }
-            Err(e) => println!("✗ {} 算法失败: {:?}", name, e),
+            Err(e) => println!("✗ {name} 算法失败: {e:?}"),
         }
     }
 
@@ -231,7 +217,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 快速提取（不验证签名，适合需要快速识别用户的场景）
     let user_id = jwt_manager.extract_login_id(&token)?;
-    println!("快速提取的用户ID: {}", user_id);
+    println!("快速提取的用户ID: {user_id}");
     println!("（注意：此方法不验证签名，仅用于快速识别）\n");
 
     // ========================================

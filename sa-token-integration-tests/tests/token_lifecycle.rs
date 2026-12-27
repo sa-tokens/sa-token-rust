@@ -1,6 +1,6 @@
 //! P0: Token lifecycle integration tests.
 //!
-//! 风格格式、过期拨钟、auto_renew 阈值命中；禁止 sleep 测过期。
+//! 风格格式、过期拨钟、`auto_renew` 阈值命中；禁止 sleep 测过期。
 
 mod common;
 

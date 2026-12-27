@@ -2,6 +2,8 @@
 
 English | [中文](/zh/guide/websocket-auth.md)
 
+WebSocket authentication lives in its own crate, `sa-token-online` (or the `online` feature of the root crate).
+
 Use `WsAuthManager` at handshake time to read a token from headers / query and validate it. Token reading matches HTTP (`token_io`, including optional `token_prefix`).
 
 ## When to use
@@ -12,11 +14,11 @@ Use `WsAuthManager` at handshake time to read a token from headers / query and v
 ## Minimal example
 
 ```rust
-use sa_token_core::WsAuthManager;
+use sa_token_online::WsAuthManager;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-let ws_auth = WsAuthManager::new(Arc::new(manager));
+let ws_auth = WsAuthManager::new(manager.clone());
 
 let mut headers = HashMap::new();
 headers.insert(
@@ -31,7 +33,7 @@ let info = ws_auth.authenticate(&headers, &query).await?;
 let login_id = ws_auth.verify_token(&info.token).await?;
 ```
 
-On success a Login event is published with `login_type = "websocket"`. If the Manager has an `OnlineManager`, it calls `mark_online` (presence is connection-scoped — not the same as “has an HTTP token”).
+On success a Login event is published with `login_type = "websocket"`. If an `OnlineManager` is attached with `.with_online(online)`, it calls `mark_online` (presence is connection-scoped — not the same as “has an HTTP token”).
 
 ## How the token is read
 
@@ -44,7 +46,7 @@ On success a Login event is published with `login_type = "websocket"`. If the Ma
 Custom extractor:
 
 ```rust
-use sa_token_core::{WsAuthManager, WsTokenExtractor};
+use sa_token_online::{WsAuthManager, WsTokenExtractor};
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -61,7 +63,7 @@ impl WsTokenExtractor for QueryOnly {
     }
 }
 
-let ws_auth = WsAuthManager::with_extractor(Arc::new(manager), Arc::new(QueryOnly));
+let ws_auth = WsAuthManager::with_extractor(manager.clone(), Arc::new(QueryOnly));
 ```
 
 ## Session helpers

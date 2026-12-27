@@ -8,6 +8,7 @@ use syn::{ItemFn, parse_macro_input};
 use crate::utils::{expand_checked_fn, parse_nonempty_str_list, resolve_login_id_tokens};
 
 pub(crate) fn sa_check_permissions_or_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let perm_lits = match parse_nonempty_str_list(attr, "At least one permission is required") {
         Ok(v) => v,
         Err(e) => return e,
@@ -18,7 +19,7 @@ pub(crate) fn sa_check_permissions_or_impl(attr: TokenStream, item: TokenStream)
         &input,
         quote! {
             #login_id
-            sa_token_core::StpUtil::check_any_permission(&__sa_login_id, &[#(#perm_lits),*]).await?;
+            #core::StpUtil::check_any_permission(&__sa_login_id, &[#(#perm_lits),*]).await?;
         },
     )
 }

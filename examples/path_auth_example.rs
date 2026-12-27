@@ -2,8 +2,8 @@
 //
 //! 路径鉴权示例 | Path-auth example
 //!
-//! 演示 `PathAuthConfig`、Ant 路径匹配、`process_auth` / `run_auth_flow`。
-//! Demonstrates `PathAuthConfig`, Ant-style matching, `process_auth` / `run_auth_flow`.
+//! 演示 `PathAuthConfig`、Ant 路径匹配、`run_auth_flow`。
+//! Demonstrates `PathAuthConfig`, Ant-style matching, `run_auth_flow`.
 //!
 //! 运行 | Run:
 //! ```bash
@@ -23,11 +23,11 @@ use std::sync::Arc;
 use sa_token_adapter::context::SaRequest;
 use sa_token_core::{
     SaTokenConfig, StpUtil,
-    router::{PathAuthConfig, match_path, need_auth, process_auth, run_auth_flow},
+    router::{PathAuthConfig, match_path, need_auth, run_auth_flow},
 };
 use sa_token_storage_memory::MemoryStorage;
 
-/// 简易请求桩，模拟 Header / Cookie / Query | Minimal SaRequest stub
+/// 简易请求桩，模拟 Header / Cookie / Query | Minimal `SaRequest` stub
 struct DemoRequest {
     headers: HashMap<String, String>,
     cookies: HashMap<String, String>,
@@ -139,42 +139,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  logged in as user_10001, token = {token}");
 
     // ------------------------------------------------------------------
-    // 3. process_auth：有无 token | process_auth with / without token
+    // 3. run_auth_flow：模拟 HTTP Header | run_auth_flow via header
     // ------------------------------------------------------------------
-    print_section("3. process_auth");
-
-    let protected = process_auth("/api/me", None, &path_cfg, &manager).await;
-    println!(
-        "  /api/me without token: need_auth={}, should_reject={}",
-        protected.need_auth,
-        protected.should_reject()
-    );
-
-    let ok = process_auth(
-        "/api/me",
-        Some(token.as_str().to_string()),
-        &path_cfg,
-        &manager,
-    )
-    .await;
-    println!(
-        "  /api/me with token:    need_auth={}, is_valid={}, login_id={:?}",
-        ok.need_auth,
-        ok.is_valid,
-        ok.login_id()
-    );
-
-    let public = process_auth("/health", None, &path_cfg, &manager).await;
-    println!(
-        "  /health without token: need_auth={}, should_reject={}",
-        public.need_auth,
-        public.should_reject()
-    );
-
-    // ------------------------------------------------------------------
-    // 4. run_auth_flow：模拟 HTTP Header | run_auth_flow via header
-    // ------------------------------------------------------------------
-    print_section("4. run_auth_flow (header sa-token)");
+    print_section("3. run_auth_flow (header sa-token)");
 
     let req_ok = DemoRequest::get("/api/me").with_header("sa-token", token.as_str());
     let flow_ok = run_auth_flow(&req_ok, &manager, Some(&path_cfg)).await;

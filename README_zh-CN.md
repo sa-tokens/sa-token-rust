@@ -28,31 +28,28 @@
 
 ```
 sa-token-rust/
-├── sa-token-core/              # 核心库（Token、Session、Manager）
-│   ├── token/                  # Token 管理
-│   │   ├── generator.rs        # Token 生成（UUID、Random、JWT、Hash、Timestamp、Tik）
-│   │   ├── validator.rs        # Token 验证
-│   │   ├── jwt.rs              # JWT 实现（HS256/384/512、RS256/384/512、ES256/384）
-│   │   └── mod.rs              # Token 类型（TokenValue、TokenInfo）
-│   ├── session/                # Session 管理
-│   ├── permission/             # 权限和角色检查
-│   ├── event/                  # 事件监听系统
-│   │   └── mod.rs              # 事件总线、监听器（Login、Logout、KickOut等）
-│   ├── nonce.rs                # Nonce 管理器（防重放攻击）
-│   ├── refresh.rs              # Refresh Token 管理器
-│   ├── oauth2.rs               # OAuth2 授权码模式
-│   ├── ws.rs                   # WebSocket 认证
-│   ├── online.rs               # 在线用户管理和实时推送
-│   ├── distributed.rs          # 分布式 Session 管理
-│   ├── sso.rs                  # SSO 单点登录（Server、Client、Ticket）
-│   ├── manager.rs              # SaTokenManager（核心管理器）
-│   ├── config.rs               # 配置和构建器
-│   └── util.rs                 # StpUtil（工具类）
+├── sa-token-core/              # 核心库
+│   ├── config/                 # 配置（纯数据，按用途分组）
+│   ├── builder.rs              # 配置构建器
+│   ├── manager.rs              # SaTokenManager
+│   ├── util.rs                 # StpUtil
+│   ├── stp_logic.rs            # SaLogic，绑定一个账号体系的入口
+│   ├── session/                # 登录态：账号记录、签发、续期、撤销
+│   ├── context/                # 请求上下文
+│   ├── router.rs               # 路径规则与鉴权流程
+│   ├── token/                  # Token 生成（UUID、随机、JWT、Hash 等）与校验
+│   ├── permission/             # 权限和角色匹配
+│   ├── event/                  # 事件总线与监听器
+│   └── guard/                  # Nonce、请求签名、临时令牌、Same-Token、HTTP Basic
+├── sa-token-oauth2/            # OAuth2 授权服务端（可选）
+├── sa-token-sso/               # 单点登录（可选）
+├── sa-token-online/            # 在线用户、WebSocket 认证、分布式 Session（可选）
 ├── sa-token-adapter/           # 适配器接口（Storage、Request/Response）
 ├── sa-token-macro/             # 过程宏（#[sa_check_login] 等）
+├── sa-token-storage-testkit/   # 存储后端一致性测试
 ├── sa-token-storage-memory/    # 内存存储实现
 ├── sa-token-storage-redis/     # Redis 存储实现
-├── sa-token-storage-database/  # 数据库存储实现（占位符）
+├── sa-token-storage-database/  # PostgreSQL 存储（实验性，仅基本 KV）
 ├── sa-token-plugin-axum/       # Axum 框架集成
 ├── sa-token-plugin-actix-web/  # Actix-web 框架集成
 ├── sa-token-plugin-poem/       # Poem 框架集成
@@ -62,6 +59,8 @@ sa-token-rust/
 ├── sa-token-plugin-tide/       # Tide 框架集成
 ├── sa-token-plugin-gotham/     # Gotham 框架集成
 ├── sa-token-plugin-ntex/       # Ntex 框架集成
+├── sa-token-plugin-tonic/      # Tonic（gRPC）集成
+├── sa-token-plugin-common/     # 各插件共用的部分
 ├── examples/                   # 示例项目
 │   ├── event_listener_example.rs      # 事件监听演示
 │   ├── jwt_example.rs                 # JWT 完整演示
@@ -70,26 +69,18 @@ sa-token-rust/
 │   ├── oauth2_example.rs              # OAuth2 授权流程演示
 │   ├── websocket_online_example.rs    # WebSocket 认证 & 在线用户演示
 │   ├── distributed_session_example.rs # 分布式 Session 演示
-│   └── sso_example.rs                 # SSO 单点登录演示
-└── docs/                       # 文档
-    ├── JWT_GUIDE.md / JWT_GUIDE_zh-CN.md
-    ├── OAUTH2_GUIDE.md / OAUTH2_GUIDE_zh-CN.md
-    ├── EVENT_LISTENER.md / EVENT_LISTENER_zh-CN.md
-    ├── PATH_AUTH_GUIDE.md / PATH_AUTH_GUIDE_zh-CN.md  # 路径鉴权
-    ├── WEBSOCKET_AUTH.md           # WebSocket 认证（7 种语言）
-    ├── ONLINE_USER_MANAGEMENT.md   # 在线用户管理（7 种语言）
-    ├── DISTRIBUTED_SESSION.md      # 分布式 Session（7 种语言）
-    ├── ERROR_REFERENCE.md          # 错误参考（7 种语言）
-    └── StpUtil.md / StpUtil_zh-CN.md
+│   ├── sso_example.rs                 # SSO 单点登录演示
+│   └── sqlite-storage/                # 接入其他数据库的示例
+└── doc/                        # 文档站点（VitePress，中英文）
 ```
 
-**多版本布局（0.1.18）** — Actix-web、Rocket、Salvo、Ntex、Gotham 以 **`sa-token-plugin-*` 门面 crate** 发布，通过 Cargo **`features`** 选择具体大版本（如 `v4`、`v05` …）。工作区内还有 **`sa-token-plugin-*-core`**（共享、与 HTTP 细节解耦的流程）和 **`sa-token-plugin-*-v*`**（各版本绑定）。Axum、Warp、Poem、Tide 仍为 **单 crate**，用 **绑定 feature**（`axum-08`、`warp-03` 等）对齐框架版本。
+每个框架只有一个插件 crate，框架大版本由 feature 选择（如 `axum-08`、`actix-4`、`rocket-05`），默认已启用。旧的 `sa-token-plugin-*-vN` 只做转发，已弃用。
 
 ### 📊 架构讨论
 
 下面通过架构图来更直观地理解 sa-token-rust 的设计思路和组件关系：
 
-<!-- <img src="docs/IMG_3972.JPG" alt="sa-token-rust 架构图" width="200px" height="300px" /> -->
+<!-- <img src="doc/public/IMG_3972.JPG" alt="sa-token-rust 架构图" width="200px" height="300px" /> -->
 
 <img src="https://res.dev33.cn/contact/sa-token-rust--wx-group-qr.png?date=2026-12-17" alt="sa-token-rust 微信交流群" width="200px" height="300px" />
 
@@ -117,21 +108,21 @@ sa-token-rust/
 ### 1. **sa-token-core**
 核心认证授权逻辑：
 - `SaTokenManager`: Token 和 Session 操作的主管理器
-- `StpUtil`: 提供简化 API 的工具类 ([文档](docs/StpUtil_zh-CN.md))
+- `StpUtil`: 提供简化 API 的工具类 ([文档](doc/zh/guide/stp-util.md))
 - Token 生成、验证和刷新
 - 多种 Token 风格（UUID、Random、JWT、Hash、Timestamp、Tik）
 - Session 管理
 - 权限和角色检查
-- 事件监听系统 ([文档](docs/EVENT_LISTENER_zh-CN.md))
-- JWT 支持，多种算法 ([JWT 指南](docs/JWT_GUIDE_zh-CN.md))
+- 事件监听系统 ([文档](doc/zh/guide/event-listener.md))
+- JWT 支持，多种算法 ([JWT 指南](doc/zh/guide/jwt.md))
 - 安全特性：Nonce 防重放攻击、Refresh Token 刷新机制
-- OAuth2 授权码模式 ([OAuth2 指南](docs/OAUTH2_GUIDE_zh-CN.md))
-- 路径鉴权 ([路径鉴权指南](docs/PATH_AUTH_GUIDE_zh-CN.md))
-- WebSocket 认证 ([WebSocket 指南](docs/WEBSOCKET_AUTH.md))
-- 在线用户管理和实时推送 ([在线用户指南](docs/ONLINE_USER_MANAGEMENT.md))
-- 微服务分布式 Session ([分布式 Session 指南](docs/DISTRIBUTED_SESSION.md))
-- SSO 单点登录 ([SSO 指南](docs/SSO_GUIDE.md#中文))
-- 多账号体系与多设备终端 ([指南](docs/MULTI_ACCOUNT_TERMINAL.md#中文))
+- OAuth2 授权码模式 ([OAuth2 指南](doc/zh/guide/oauth2.md))
+- 路径鉴权 ([路径鉴权指南](doc/zh/guide/path-auth.md))
+- WebSocket 认证 ([WebSocket 指南](doc/zh/guide/websocket-auth.md))
+- 在线用户管理和实时推送 ([在线用户指南](doc/zh/guide/online-user-management.md))
+- 微服务分布式 Session ([分布式 Session 指南](doc/zh/guide/distributed-session.md))
+- SSO 单点登录 ([SSO 指南](doc/zh/guide/sso.md))
+- 多账号体系与多设备终端 ([指南](doc/zh/guide/multi-account.md))
 
 ### 2. **sa-token-adapter**
 框架集成的抽象层：
@@ -141,7 +132,7 @@ sa-token-rust/
 ### 3. **sa-token-macro**
 用于注解式认证的过程宏：
 - `#[sa_check_login]`: 要求登录
-- `#[sa_check_permission("user:list")]`: 检查权限 ([匹配规则](docs/PermissionMatching.md#中文))
+- `#[sa_check_permission("user:list")]`: 检查权限 ([匹配规则](doc/zh/guide/permission-matching.md))
 - `#[sa_check_role("admin")]`: 检查角色
 - `#[sa_check_permissions_and(...)]`: 检查多个权限（AND）
 - `#[sa_check_permissions_or(...)]`: 检查多个权限（OR）
@@ -168,7 +159,7 @@ sa-token-rust/
 ```toml
 [dependencies]
 # 一站式包 - 包含核心、宏和存储
-sa-token-plugin-axum = "0.2.0"  # 默认：内存存储
+sa-token-plugin-axum = "0.2.1"  # 默认：内存存储
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -199,26 +190,24 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
 **可用的 features：**
 - `memory`（默认）：内存存储
 - `redis`：Redis 存储  
-- `database`：数据库存储(暂时没有实现)
+- `database`：数据库存储（实验性，仅基本 KV，暂不支持登录）
 - `full`：所有存储后端
 
 **可用的插件：**
 - `sa-token-plugin-axum` — Axum（默认 `axum-08`）
-- `sa-token-plugin-actix-web` — Actix-web 门面（默认 `v4`；`v5` 为占位）
+- `sa-token-plugin-actix-web` — Actix-web（默认 `actix-4`）
 - `sa-token-plugin-poem` — Poem（默认 `poem-03`）
-- `sa-token-plugin-rocket` — Rocket 门面（默认 `v05`）
+- `sa-token-plugin-rocket` — Rocket（默认 `rocket-05`）
 - `sa-token-plugin-warp` — Warp（默认 `warp-03`）
-- `sa-token-plugin-salvo` — Salvo 门面（默认 `v079`）
+- `sa-token-plugin-salvo` — Salvo（默认 `salvo-079`）
 - `sa-token-plugin-tide` — Tide（默认 `tide-017`）
-- `sa-token-plugin-gotham` — Gotham 门面（默认 `v074`）
-- `sa-token-plugin-ntex` — Ntex 门面（默认 `v212`）
+- `sa-token-plugin-gotham` — Gotham（默认 `gotham-07`）
+- `sa-token-plugin-ntex` — Ntex（默认 `ntex-2`）
+- `sa-token-plugin-tonic` — Tonic / gRPC（默认 `tonic-012`）
 
-**如何选择 crate**
+只需增加一个插件依赖，框架版本 feature 默认开启，存储用 `memory` / `redis` / `database` / `full` 选择。
 
-- **一体化插件（A 组）** — Axum、Warp、Poem、Tide：只需增加一个依赖；**框架绑定 feature** 默认开启（`axum-08`、`warp-03`、`poem-03`、`tide-017`）。存储仍用 **`memory` / `redis` / `database` / `full`**。
-- **门面插件（B 组）** — Actix-web、Rocket、Salvo、Gotham、Ntex：只依赖门面包；默认 feature 已选对应当前支持的大版本（如 `v4`+`memory`、`v05`+`memory` …）。存储类 feature 会透传到当前启用的绑定 crate。
-
-**Actix-web 5.x：** 单独启用 **`v5`** 仅用于向前兼容 — **尚未接入 HTTP 中间件**（`sa-token-plugin-actix-web-v5` 为占位）。线上请用 **`v4`**。
+**可选扩展：** `sa-token-oauth2`、`sa-token-sso`、`sa-token-online`，也可以通过根 crate `sa-token-rust` 的 `oauth2`、`sso`、`online` feature 引入。
 
 **示例 `Cargo.toml`（按需替换插件名）：**
 
@@ -226,14 +215,14 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
 # Axum 0.8 + Redis
 sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 
-# Actix-web 4.x 门面（默认 v4 + memory）+ Redis
+# Actix-web 4 + Redis
 sa-token-plugin-actix-web = { version = "0.2.1", features = ["redis"] }
 
 # Rocket 0.5 / Salvo / Ntex / Gotham — 默认已与当前支持线对齐
-sa-token-plugin-rocket = "0.2.0"
-sa-token-plugin-salvo = "0.2.0"
-sa-token-plugin-ntex = "0.2.0"
-sa-token-plugin-gotham = "0.2.0"
+sa-token-plugin-rocket = "0.2.1"
+sa-token-plugin-salvo = "0.2.1"
+sa-token-plugin-ntex = "0.2.1"
+sa-token-plugin-gotham = "0.2.1"
 ```
 
 然后：`use sa_token_plugin_<下划线 crate 名>::*;`
@@ -246,9 +235,9 @@ sa-token-plugin-gotham = "0.2.0"
 
 ```toml
 [dependencies]
-sa-token-core = "0.2.0"
-sa-token-storage-memory = "0.2.0"
-sa-token-plugin-axum = "0.2.0"
+sa-token-core = "0.2.1"
+sa-token-storage-memory = "0.2.1"
+sa-token-plugin-axum = "0.2.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -473,7 +462,7 @@ StpUtil::logout(&token).await?;                 // 触发登出事件
 StpUtil::kick_out("user_123").await?;          // 触发踢出下线事件
 ```
 
-📖 **[完整事件监听文档](docs/EVENT_LISTENER_zh-CN.md)**
+📖 **[完整事件监听文档](doc/zh/guide/event-listener.md)**
 
 ### 7. Token 风格
 
@@ -497,7 +486,7 @@ let config = SaTokenConfig::builder()
 | **Random32** | 32 字符 | `a3f5c9d8e2b7f4a6c1e8d3b9f2a7c5e1` | 随机十六进制字符串，安全性好 |
 | **Random64** | 64 字符 | `a3f5c9d8...` | 更长的随机字符串，安全性更高 |
 | **Random128** | 128 字符 | `a3f5c9d8...` | 最长随机字符串，超高安全性 |
-| **Jwt** | 可变长度 | `eyJhbGc...` | 自包含令牌，带有声明信息 ([JWT指南](docs/JWT_GUIDE.md)) |
+| **Jwt** | 可变长度 | `eyJhbGc...` | 自包含令牌，带有声明信息 ([JWT指南](doc/zh/guide/jwt.md)) |
 | **Hash** ⭐ | 64 字符 | `472c7dce...` | SHA256 哈希，包含用户信息，可追溯 |
 | **Timestamp** ⭐ | ~30 字符 | `1760404107094_a8f4f17d88fcddb8` | 包含时间戳，易于追踪 |
 | **Tik** ⭐ | 8 字符 | `GIxYHHD5` | 短小精悍，适合分享 |
@@ -568,18 +557,13 @@ match nonce_manager.validate_and_consume(&nonce, "user_123").await {
 #### Refresh Token 刷新机制
 
 ```rust
-use sa_token_core::RefreshTokenManager;
+// 配置里开启 .enable_refresh_token(true) 后，登录时自动签发 refresh token
+let info = manager.get_token_info(&access_token).await?;
+let refresh_token = info.refresh_token.clone().expect("refresh token is enabled");
 
-let refresh_manager = RefreshTokenManager::new(storage, config);
-
-// 生成 refresh token
-let refresh_token = refresh_manager.generate("user_123");
-refresh_manager.store(&refresh_token, &access_token, "user_123").await?;
-
-// 访问令牌过期时刷新
-let (new_access_token, user_id) = refresh_manager
-    .refresh_access_token(&refresh_token)
-    .await?;
+// 访问令牌过期后换新；登出、踢下线、封禁会同时撤销 refresh token
+let refreshed = manager.refresh(&refresh_token).await?;
+let new_access_token = refreshed.token();
 ```
 
 运行安全特性示例：
@@ -592,7 +576,7 @@ cargo run --example security_features_example
 完整的 OAuth2 授权码模式实现：
 
 ```rust
-use sa_token_core::{OAuth2Manager, OAuth2Client};
+use sa_token_oauth2::{OAuth2Client, OAuth2Manager};
 
 let oauth2 = OAuth2Manager::new(storage);
 
@@ -600,9 +584,11 @@ let oauth2 = OAuth2Manager::new(storage);
 let client = OAuth2Client {
     client_id: "web_app_001".to_string(),
     client_secret: "secret_abc123xyz".to_string(),
+    client_secret_hash: String::new(), // Argon2
     redirect_uris: vec!["http://localhost:3000/callback".to_string()],
     grant_types: vec!["authorization_code".to_string()],
     scope: vec!["read".to_string(), "write".to_string()],
+    public_client: false,
 };
 
 oauth2.register_client(&client).await?;
@@ -613,6 +599,8 @@ let auth_code = oauth2.generate_authorization_code(
     "user_123".to_string(),
     "http://localhost:3000/callback".to_string(),
     vec!["read".to_string()],
+    None, // PKCE
+    None, // state
 );
 
 oauth2.store_authorization_code(&auth_code).await?;
@@ -623,6 +611,7 @@ let token = oauth2.exchange_code_for_token(
     "web_app_001",
     "secret_abc123xyz",
     "http://localhost:3000/callback",
+    None, // PKCE verifier
 ).await?;
 
 // 验证访问令牌
@@ -636,7 +625,7 @@ let new_token = oauth2.refresh_access_token(
 ).await?;
 ```
 
-📖 **[OAuth2 完整指南](docs/OAUTH2_GUIDE_zh-CN.md)**
+📖 **[OAuth2 完整指南](doc/zh/guide/oauth2.md)**
 
 运行 OAuth2 示例：
 ```bash
@@ -648,18 +637,7 @@ cargo run --example oauth2_example
 完整的 SSO 实现，支持票据认证：
 
 ```rust
-use sa_token_core::{SsoServer, SsoClient, SsoConfig};
-
-// 创建 SSO Server
-let sso_server = SsoServer::new(manager.clone())
-    .with_ticket_timeout(300);  // 5 分钟
-
-// 创建 SSO Client
-let client = SsoClient::new(
-    manager.clone(),
-    "http://sso.example.com/auth".to_string(),
-    "http://app1.example.com".to_string(),
-);
+use sa_token_sso::{SsoClient, SsoConfig, SsoServer};
 
 // 配置跨域支持的 SSO
 let config = SsoConfig::builder()
@@ -668,6 +646,16 @@ let config = SsoConfig::builder()
     .allow_cross_domain(true)
     .add_allowed_origin("http://app1.example.com".to_string())
     .build();
+
+// 创建 SSO Server
+let sso_server = SsoServer::new(manager.clone()).with_config(&config);
+
+// 创建 SSO Client
+let client = SsoClient::new(
+    manager.clone(),
+    "http://sso.example.com/auth".to_string(),
+    "http://app1.example.com".to_string(),
+);
 
 // 用户登录流程
 let ticket = sso_server.login(
@@ -691,7 +679,7 @@ for client_url in clients {
 }
 ```
 
-📖 **[SSO 完整指南](docs/SSO_GUIDE.md#中文)**
+📖 **[SSO 完整指南](doc/zh/guide/sso.md)**
 
 运行 SSO 示例：
 ```bash
@@ -741,7 +729,7 @@ let tokens = StpUtil::get_token_value_list_by_login_id("10001", None).await?;
 let terminal = StpUtil::get_terminal_info_by_token(&token).await?;
 ```
 
-📖 **[多账号与终端指南](docs/MULTI_ACCOUNT_TERMINAL.md#中文)**
+📖 **[多账号与终端指南](doc/zh/guide/multi-account.md)**
 
 ## 📚 框架集成示例
 
@@ -864,31 +852,31 @@ warp::serve(routes)
 ## 📖 文档
 
 ### 核心文档
-- [StpUtil API 参考](docs/StpUtil_zh-CN.md) - StpUtil 工具类完整指南
-- [权限匹配规则](docs/PermissionMatching.md#中文) - 权限检查工作原理
-- [路径鉴权](docs/PATH_AUTH_GUIDE_zh-CN.md) - 配置基于路径的鉴权
-- [架构概览](docs/ARCHITECTURE.md) - 系统架构和设计
-- [快速开始指南](docs/QUICK_START.md) - 快速入门
+- [StpUtil API 参考](doc/zh/guide/stp-util.md) - StpUtil 工具类完整指南
+- [权限匹配规则](doc/zh/guide/permission-matching.md) - 权限检查工作原理
+- [路径鉴权](doc/zh/guide/path-auth.md) - 配置基于路径的鉴权
+- [架构方案](docs/ARCHITECTURE_REFACTOR_zh-CN.md) - 设计、不变量与稳定性约定
+- [快速开始指南](doc/zh/guide/quick-start.md) - 快速入门
 
 ### 功能指南
 - **认证与授权**
-  - [事件监听指南](docs/EVENT_LISTENER_zh-CN.md) - 监听认证事件（登录、登出、踢出）
-  - [JWT 指南](docs/JWT_GUIDE_zh-CN.md) - JWT 实现，支持 8 种算法
-  - [OAuth2 指南](docs/OAUTH2_GUIDE_zh-CN.md) - OAuth2 授权码模式
+  - [事件监听指南](doc/zh/guide/event-listener.md) - 监听认证事件（登录、登出、踢出）
+  - [JWT 指南](doc/zh/guide/jwt.md) - JWT 实现，支持 8 种算法
+  - [OAuth2 指南](doc/zh/guide/oauth2.md) - OAuth2 授权码模式
 
 - **实时通信与 WebSocket**
-  - [WebSocket 认证](docs/WEBSOCKET_AUTH.md) - 安全的 WebSocket 连接认证（7 种语言）
-  - [在线用户管理](docs/ONLINE_USER_MANAGEMENT.md) - 实时状态跟踪和推送（7 种语言）
+  - [WebSocket 认证](doc/zh/guide/websocket-auth.md) - 安全的 WebSocket 连接认证
+  - [在线用户管理](doc/zh/guide/online-user-management.md) - 实时状态跟踪和推送
 
 - **分布式系统**
-  - [分布式 Session](docs/DISTRIBUTED_SESSION.md) - 跨服务 Session 共享（7 种语言）
-  - [SSO 单点登录](docs/SSO_GUIDE.md#中文) - 基于票据的 SSO 和统一登出（7 种语言）
+  - [分布式 Session](doc/zh/guide/distributed-session.md) - 跨服务 Session 共享
+  - [SSO 单点登录](doc/zh/guide/sso.md) - 基于票据的 SSO 和统一登出
 
 - **多账号与设备**
-  - [多账号与终端指南](docs/MULTI_ACCOUNT_TERMINAL.md#中文) - 多 `login_type` 隔离与按设备终端跟踪
+  - [多账号与终端指南](doc/zh/guide/multi-account.md) - 多 `login_type` 隔离与按设备终端跟踪
 
 - **错误处理**
-  - [错误参考](docs/ERROR_REFERENCE.md) - 完整的错误类型文档（7 种语言）
+  - [错误参考](doc/zh/reference/error-reference.md) - 完整的错误类型文档
 
 ### 示例代码
 - [示例目录](examples/) - 所有功能的完整示例
@@ -904,17 +892,20 @@ warp::serve(routes)
   - `actix-web-example/` - 完整的 Actix-web 框架集成示例
   - `poem-full-example/` - 完整的 Poem 框架集成示例
 
-### 多语言支持
-大部分文档支持 7 种语言：
-- 🇬🇧 English（英语）
-- 🇨🇳 中文
-- 🇹🇭 ภาษาไทย（泰语）
-- 🇻🇳 Tiếng Việt（越南语）
-- 🇰🇭 ភាសាខ្មែរ（高棉语）
-- 🇲🇾 Bahasa Melayu（马来语）
-- 🇲🇲 မြန်မာဘာသာ（缅甸语）
+### 语言
+指南和错误参考提供中文和英文两套。
 
 ## 📋 版本历史
+
+### 0.3（开发中）
+
+- **登录态只有一个写入口**：踢下线、登出、封禁后，access token 和 refresh token 都立即失效。旧版本的登录在读取时自动迁移，用户无需重新登录。
+- **一次请求最多读一次登录态**：宏、提取器和 `StpUtil` 复用中间件的结果。
+- **多实例**：同一进程可以运行多个互不影响的 `SaTokenManager`，请求不会串号。
+- **拆分**：OAuth2、SSO、在线用户移到独立的 crate；每个框架只剩一个插件 crate。
+- **存储**：后端只需实现 7 个方法，附一致性测试 `sa-token-storage-testkit` 和 SQLite 示例。
+
+升级前请阅读[迁移指南](MIGRATION_0.2.md)。
 
 ### 版本 0.2.0（当前版本）
 
@@ -950,7 +941,7 @@ warp::serve(routes)
   - 登录写入终端记录；登出/踢人/顶号时移除
   - 查询 API：`get_terminal_list`、`get_token_value_list_by_login_id`、`get_terminal_info_by_token`
   - `index` 由 `history_terminal_count` 派生且只增不减；支持设备类型筛选
-- 📖 新增指南：[多账号与终端指南](docs/MULTI_ACCOUNT_TERMINAL.md#中文)
+- 📖 新增指南：[多账号与终端指南](doc/zh/guide/multi-account.md)
 
 **兼容性：**
 - `SaSession.terminal_list` / `history_terminal_count` 使用 `#[serde(default)]`——旧 session 可正常反序列化
@@ -1106,25 +1097,15 @@ warp::serve(routes)
 
 ### 自定义存储
 
-实现 `SaStorage` trait 来使用自己的存储后端：
+实现 `SaStorage` 的 7 个必需方法，并用 `sa-token-storage-testkit` 验证。具体规则见[存储指南](doc/zh/guide/storage.md#接入其他数据库)。
 
 ```rust
-use sa_token_adapter::storage::SaStorage;
-use async_trait::async_trait;
-
-pub struct CustomStorage;
-
 #[async_trait]
 impl SaStorage for CustomStorage {
-    async fn get(&self, key: &str) -> Option<String> {
-        // 你的实现
-    }
-    
-    async fn set(&self, key: &str, value: String, timeout: Option<i64>) {
-        // 你的实现
-    }
-    
-    // ... 其他方法
+    async fn get(&self, key: &str) -> StorageResult<Option<String>> { /* … */ }
+    async fn swap(&self, key: &str, expected: Option<&str>, new: Option<&str>, expiry: Expiry)
+        -> StorageResult<bool> { /* … */ }
+    // set, delete, take, expire, ttl
 }
 ```
 
@@ -1161,7 +1142,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .timeout(2_592_000)                  // token 有效期（秒），-1 = 永久
     .active_timeout(-1)                  // 最低活跃间隔（秒），-1 = 不限制
     .dynamic_active_timeout(false)       // 是否启用 per-token 动态 active_timeout
-    .auto_renew(true)                    // 访问时自动续签
+    .auto_renew(false)                   // 访问时自动续签
     .token_style(TokenStyle::Uuid)       // Uuid/SimpleUuid/Random32/64/128/Jwt/Hash/Timestamp/Tik
     // ── 并发 / 多端登录 ────────────────────────────────
     .is_concurrent(true)                 // 是否允许并发登录
@@ -1170,6 +1151,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .overflow_logout_mode(LogoutMode::Logout)            // Logout/KickOut/Replaced
     .replaced_login_exit_mode(ReplacedLoginExitMode::OldDevice) // OldDevice/NewDevice
     .replaced_range(ReplacedRange::CurrDeviceType)       // CurrDeviceType/AllDeviceType
+    .max_logins_per_account(256)         // 登录记录硬上限，超出时下线最旧的
     // ── 存储键前缀 ─────────────────────────────────────
     .storage_key_prefix("sa:")           // 所有存储键的前缀（默认 "sa:"）
     // ── Token-Session 行为 ─────────────────────────────
@@ -1182,7 +1164,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .jwt_algorithm("HS256")
     .jwt_issuer("my-app")
     .jwt_audience("my-clients")
-    .jwt_fallback_on_error(true)         // JWT 生成失败时回退为 UUID
+    .jwt_fallback_on_error(false)        // JWT 生成失败时回退为 UUID
     // ── 防重放 / Refresh Token ─────────────────────────
     .enable_nonce(false)
     .nonce_timeout(-1)
@@ -1202,7 +1184,8 @@ Redis 实例。注意：它与 HTTP `Bearer ` 请求头前缀**不是**同一个
 | 数据 | 键格式 |
 | --- | --- |
 | Token | `{prefix}token:{token}` |
-| 登录 → token 映射 | `{prefix}login:token:{login_id}` |
+| 账号的登录记录 | `{prefix}acct:{login_id}` |
+| Refresh token | `{prefix}refresh:{refresh_token}` |
 | Session | `{prefix}session:{login_id}` |
 | 权限 | `{prefix}permission:{login_id}` |
 | 角色 | `{prefix}role:{login_id}` |

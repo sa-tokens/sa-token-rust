@@ -1,16 +1,59 @@
 # sa-token-plugin-salvo
 
-Salvo integration for **sa-token-rust**（facade）。
-
-## 版本选择
-
-| Feature（默认） | 绑定 crate | Salvo |
-|------------------|------------|-------|
-| `v079` | `sa-token-plugin-salvo-v079` | 0.79.x |
-
-共享类型在 **`sa-token-plugin-common`**（本 crate 再导出 `SaTokenState` 等）。
+sa-token-rust 的 Salvo 集成 | Salvo integration for sa-token-rust
 
 ```toml
-sa-token-plugin-salvo = { version = "0.2.1", features = ["memory"] }
+[dependencies]
+sa-token-plugin-salvo = "0.2.1"
 salvo = "0.79"
 ```
+
+```rust,no_run
+use std::sync::Arc;
+
+use sa_token_plugin_salvo::*;
+use salvo::prelude::*;
+
+#[handler]
+async fn me(req: &mut Request) -> Result<String, AuthError> {
+    Ok(LoginIdExtractor::from_request(req)?.0)
+}
+
+#[tokio::main]
+async fn main() {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    let router = Router::with_path("me")
+        .hoop(SaTokenMiddleware::new(state))
+        .get(me);
+    let acceptor = TcpListener::new("127.0.0.1:3000").bind().await;
+    Server::new(acceptor).serve(router).await;
+}
+```
+
+- `SaTokenLayer` / `SaTokenMiddleware`：校验请求中的 token，结果在整个请求内共享；有 token 但无效时，
+  由提取器、宏或 `SaCheckLogin…` 拒绝。
+- `with_path_auth(state, PathAuthConfig)`：按路径规则拦截未登录的请求。
+- `SaCheckLogin…`、`SaCheckPermission…`、`SaCheckRole…`：为一组路由要求登录、权限或角色。
+- 拒绝时的状态码：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。
+
+- `SaTokenLayer` / `SaTokenMiddleware` validates the request's token once and shares the result
+  for the whole request. Extractors, macros or `SaCheckLogin…` turn an invalid one away.
+- `with_path_auth(state, PathAuthConfig)` rejects anonymous requests by path rules.
+- `SaCheckLogin…`, `SaCheckPermission…` and `SaCheckRole…` require a login, permission or role
+  for a group of routes.
+- Rejections: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503
+  storage failure.
+
+| Feature | 作用 | Purpose |
+|---|---|---|
+| `salvo-079`（默认） | Salvo 0.79，旧名 `v079` | Salvo 0.79; formerly `v079` |
+| `memory`（默认） | 内存存储 | In-memory storage |
+| `redis` | Redis 存储 | Redis storage |
+| `database` | 实验性，不能保存登录态 | Experimental; cannot keep logins |
+
+更多说明见[框架集成指南](../doc/zh/guide/framework-integration.md)。
+See the [framework integration guide](../doc/guide/framework-integration.md) for more.

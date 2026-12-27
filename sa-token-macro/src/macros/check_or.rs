@@ -74,118 +74,107 @@ impl Parse for OrAttr {
                 "At least one check is required, e.g. permission = \"a\", role = \"admin\"",
             ));
         }
-        Ok(OrAttr { checks })
+        Ok(Self { checks })
     }
 }
 
 pub(crate) fn sa_check_or_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let or_attr = parse_macro_input!(attr as OrAttr);
     let input = parse_macro_input!(item as ItemFn);
 
     let mut perm_lits: Vec<&LitStr> = Vec::new();
     let mut role_lits: Vec<&LitStr> = Vec::new();
-    let mut other_branches: Vec<TokenStream2> = Vec::new();
+    // Each check is an expression of type `SaTokenResult<_>`.
+    // 每个检查都是类型为 `SaTokenResult<_>` 的表达式。
+    let mut checks: Vec<TokenStream2> = Vec::new();
 
     for check in &or_attr.checks {
-        match check.kind.to_string().as_str() {
-            "login" => {
-                other_branches.push(quote! {
-                    if sa_token_core::StpUtil::check_login_current_async().await.is_ok() {
-                        __sa_or_passed = true;
-                    }
-                });
+        let value = &check.value;
+        checks.push(match check.kind.to_string().as_str() {
+            "login" => quote! { #core::StpUtil::check_login_current_async().await },
+            "permission" => {
+                perm_lits.push(value);
+                continue;
             }
-            "permission" => perm_lits.push(&check.value),
-            "role" => role_lits.push(&check.value),
-            "safe" => {
-                let service = &check.value;
-                other_branches.push(quote! {
-                    if sa_token_core::StpUtil::check_safe(#service).await.is_ok() {
-                        __sa_or_passed = true;
-                    }
-                });
+            "role" => {
+                role_lits.push(value);
+                continue;
             }
+            "safe" => quote! { #core::StpUtil::check_safe(#value).await },
             "disable" => {
-                let service = &check.value;
-                let level = check
-                    .level
-                    .as_ref()
-                    .map(|l| quote! { #l })
-                    .unwrap_or_else(|| {
-                        quote! { sa_token_core::MIN_DISABLE_LEVEL }
-                    });
-                other_branches.push(quote! {
-                    {
-                        if let Ok(__login_id) = sa_token_core::StpUtil::get_login_id_as_string().await {
-                            if sa_token_core::StpUtil::check_disable_level(&__login_id, #service, #level)
+                let level = check.level.as_ref().map_or_else(
+                    || quote! { #core::MIN_DISABLE_LEVEL },
+                    |level| quote! { #level },
+                );
+                quote! {
+                    match #core::StpUtil::get_login_id_as_string().await {
+                        Ok(__sa_login_id) => {
+                            #core::StpUtil::check_disable_level(&__sa_login_id, #value, #level)
                                 .await
-                                .is_ok()
-                            {
-                                __sa_or_passed = true;
-                            }
                         }
+                        Err(__sa_error) => Err(__sa_error),
                     }
-                });
+                }
             }
-            "terminal" => {
-                let expected = &check.value;
-                other_branches.push(quote! {
-                    if sa_token_core::StpUtil::check_current_terminal(#expected).await.is_ok() {
-                        __sa_or_passed = true;
-                    }
-                });
-            }
-            "basic" => {
-                let account = &check.value;
-                other_branches.push(quote! {
-                    if sa_token_core::http_basic::check_account(#account).is_ok() {
-                        __sa_or_passed = true;
-                    }
-                });
-            }
-            "same_token" => {
-                other_branches.push(quote! {
-                    if sa_token_core::same_token::check_current_request().await.is_ok() {
-                        __sa_or_passed = true;
-                    }
-                });
-            }
+            "terminal" => quote! { #core::StpUtil::check_current_terminal(#value).await },
+            "basic" => quote! { #core::StpUtil::check_http_basic("", #value) },
+            "same_token" => quote! { #core::StpUtil::check_same_token_current().await },
             other => {
                 return syn::Error::new_spanned(
                     &check.kind,
                     format!(
-                        "Unsupported check kind '{}', use login|permission|role|safe|disable|terminal|basic|same_token",
-                        other
+                        "Unsupported check kind '{other}', use login|permission|role|safe|disable|terminal|basic|same_token"
                     ),
                 )
                 .to_compile_error()
                 .into();
             }
-        }
+        });
+    }
+    if !(perm_lits.is_empty() && role_lits.is_empty()) {
+        checks.push(quote! {
+            match #core::StpUtil::get_login_id_as_string().await {
+                Ok(__sa_login_id) => {
+                    #core::StpUtil::check_permission_or_role(
+                        &__sa_login_id,
+                        &[#(#perm_lits),*],
+                        &[#(#role_lits),*],
+                    )
+                    .await
+                }
+                Err(__sa_error) => Err(__sa_error),
+            }
+        });
     }
 
-    let grant_check = if perm_lits.is_empty() && role_lits.is_empty() {
-        quote! {}
-    } else {
-        quote! {
-            if !__sa_or_passed {
-                let __login_id = sa_token_core::StpUtil::get_login_id_as_string().await?;
-                sa_token_core::StpUtil::check_permission_or_role(
-                    &__login_id,
-                    &[#(#perm_lits),*],
-                    &[#(#role_lits),*],
-                ).await?;
-                __sa_or_passed = true;
-            }
-        }
-    };
-
+    // A storage failure leaves the answer unknown, so it takes precedence over a refusal.
+    // Otherwise the last refusal is reported.
+    // 存储故障意味着结果未知，优先于拒绝；否则报告最后一个拒绝原因。
     let check_code = quote! {
-        let mut __sa_or_passed = false;
-        #(#other_branches)*
-        #grant_check
-        if !__sa_or_passed {
-            return Err(sa_token_core::SaTokenError::PermissionDenied.into());
+        {
+            let mut __sa_failure: Option<#core::SaTokenError> = None;
+            let mut __sa_passed = false;
+            #(
+                if !__sa_passed {
+                    match #checks {
+                        Ok(_) => __sa_passed = true,
+                        Err(__sa_error) => {
+                            if !__sa_failure
+                                .as_ref()
+                                .is_some_and(#core::SaTokenError::is_storage_error)
+                            {
+                                __sa_failure = Some(__sa_error);
+                            }
+                        }
+                    }
+                }
+            )*
+            if !__sa_passed {
+                return Err(__sa_failure
+                    .unwrap_or(#core::SaTokenError::PermissionDenied)
+                    .into());
+            }
         }
     };
 

@@ -76,12 +76,13 @@ impl std::fmt::Debug for GrantCache {
             .field("ttl", &self.ttl)
             .field("max_per_shard", &self.max_per_shard)
             .field("single_flight", &self.single_flight)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl GrantCache {
     /// 构造缓存 | Construct the cache
+    #[must_use]
     pub fn new(ttl: Duration, max_entries: usize, single_flight: bool) -> Self {
         let max_per_shard = (max_entries / SHARD_COUNT).max(1);
         let shards = (0..SHARD_COUNT)
@@ -103,17 +104,19 @@ impl GrantCache {
 
     /// 依配置构造；返回 `None` 表示**缓存关闭**。
     /// Build from config; `None` means the cache is off.
+    #[must_use]
     pub fn from_config(config: &SaTokenConfig) -> Option<Arc<Self>> {
         config.grant_cache_duration().map(|ttl| {
             Arc::new(Self::new(
                 ttl,
-                config.grant_cache_max_entries,
-                config.grant_cache_single_flight,
+                config.grants.cache_max_entries,
+                config.grants.cache_single_flight,
             ))
         })
     }
 
     /// 构造缓存键 | Build a cache key
+    #[must_use]
     pub fn cache_key(kind: GrantKind, login_type: &str, login_id: &str) -> String {
         let mut key = String::with_capacity(2 + login_type.len() + 1 + login_id.len());
         key.push(kind.tag());
@@ -124,14 +127,18 @@ impl GrantCache {
         key
     }
 
-    /// 内部 cache key 由 login_type + login_id 组成，非攻击者可控 HTTP 输入；SipHash 无安全收益。
-    /// Cache keys are composed of login_type + login_id, not attacker-controlled HTTP input; SipHash buys no safety here.
+    /// 内部 cache key 由 `login_type` + `login_id` 组成，非攻击者可控 HTTP 输入；SipHash 无安全收益。
+    /// Cache keys are composed of `login_type` + `login_id`, not attacker-controlled HTTP input; `SipHash` buys no safety here.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "only the low bits select a shard"
+    )]
     #[inline]
     fn fnv1a(key: &str) -> usize {
-        let mut hash = 0xcbf29ce484222325u64;
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for byte in key.as_bytes() {
             hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x100000001b3);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
         hash as usize
     }
@@ -264,7 +271,7 @@ impl GrantCache {
 
     /// 清空全部分片 | Clear every shard
     pub fn clear(&self) {
-        for shard in self.shards.iter() {
+        for shard in &self.shards {
             if let Ok(mut guard) = shard.write() {
                 guard.clear();
             }
@@ -272,6 +279,7 @@ impl GrantCache {
     }
 
     /// 当前条目总数（诊断用）| Total entry count for diagnostics
+    #[must_use]
     pub fn len(&self) -> usize {
         self.shards
             .iter()
@@ -280,6 +288,7 @@ impl GrantCache {
     }
 
     /// 是否为空 | Whether the cache is empty
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

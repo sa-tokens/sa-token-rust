@@ -1,28 +1,17 @@
-// Author: 金书记
-//
 //! 事件监听示例
 //!
 //! 演示如何使用 sa-token 的事件监听功能
 //!
-//! ## 导入方式
-//!
-//! ### 方式1: 独立使用核心库（本示例）
-//! ```ignore
-//! use sa_token_core::{SaTokenManager, SaTokenConfig, ...};
-//! use sa_token_storage_memory::MemoryStorage;
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）
-//! 如果你在 Web 项目中使用，只需一行导入：
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // 或 actix-web, poem, rocket, warp
-//! // 所有功能已重新导出！
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example event_listener_example --features online
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use async_trait::async_trait;
-use sa_token_core::{LoggingListener, SaTokenConfig, SaTokenListener, StpUtil, WsAuthManager};
+use sa_token_core::{LoggingListener, SaTokenConfig, SaTokenListener, StpUtil};
+use sa_token_online::WsAuthManager;
 use sa_token_storage_memory::MemoryStorage;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,9 +40,9 @@ impl SaTokenListener for UserBehaviorListener {
             *count += 1;
 
             println!("📝 [用户行为记录 | User Behavior Log] WebSocket 连接 | WebSocket Connection");
-            println!("   - 用户ID | User ID: {}", login_id);
+            println!("   - 用户ID | User ID: {login_id}");
             println!("   - Token: {}...", &token[..20.min(token.len())]);
-            println!("   - 登录类型 | Login Type: 🌐 {}", login_type);
+            println!("   - 登录类型 | Login Type: 🌐 {login_type}");
             println!(
                 "   - 该用户的 WebSocket 连接数 | WebSocket Connections: {}",
                 *count
@@ -61,9 +50,9 @@ impl SaTokenListener for UserBehaviorListener {
         } else {
             // 普通登录 | Regular Login
             println!("📝 [用户行为记录 | User Behavior Log] 用户登录 | User Login");
-            println!("   - 用户ID | User ID: {}", login_id);
+            println!("   - 用户ID | User ID: {login_id}");
             println!("   - Token: {}...", &token[..20.min(token.len())]);
-            println!("   - 登录类型 | Login Type: {}", login_type);
+            println!("   - 登录类型 | Login Type: {login_type}");
         }
 
         // 这里可以添加实际的业务逻辑，例如：
@@ -76,9 +65,9 @@ impl SaTokenListener for UserBehaviorListener {
 
     async fn on_logout(&self, login_id: &str, token: &str, login_type: &str) {
         println!("📝 [用户行为记录 | User Behavior Log] 用户登出 | User Logout");
-        println!("   - 用户ID | User ID: {}", login_id);
-        println!("   - Token: {}", token);
-        println!("   - 登录类型 | Login Type: {}", login_type);
+        println!("   - 用户ID | User ID: {login_id}");
+        println!("   - Token: {token}");
+        println!("   - 登录类型 | Login Type: {login_type}");
 
         // 业务逻辑 | Business Logic:
         // - 记录登出日志 | Log logout event
@@ -88,9 +77,9 @@ impl SaTokenListener for UserBehaviorListener {
 
     async fn on_kick_out(&self, login_id: &str, token: &str, login_type: &str) {
         println!("⚠️  [用户行为记录 | User Behavior Log] 用户被踢出下线 | User Kicked Out");
-        println!("   - 用户ID | User ID: {}", login_id);
-        println!("   - Token: {}", token);
-        println!("   - 登录类型 | Login Type: {}", login_type);
+        println!("   - 用户ID | User ID: {login_id}");
+        println!("   - Token: {token}");
+        println!("   - 登录类型 | Login Type: {login_type}");
 
         // 业务逻辑 | Business Logic:
         // - 记录踢出日志 | Log kick-out event
@@ -107,7 +96,7 @@ impl SaTokenListener for SecurityMonitorListener {
     async fn on_login(&self, login_id: &str, _token: &str, _login_type: &str) {
         // 检查是否存在异常登录 | Check for abnormal login
         println!("🔒 [安全监控 | Security Monitor] 检查登录安全性 | Check Login Security");
-        println!("   - 用户ID | User ID: {}", login_id);
+        println!("   - 用户ID | User ID: {login_id}");
 
         // 实际业务逻辑 | Actual Business Logic:
         // - 检查登录IP是否在白名单 | Check if IP is whitelisted
@@ -117,7 +106,7 @@ impl SaTokenListener for SecurityMonitorListener {
 
     async fn on_kick_out(&self, login_id: &str, _token: &str, _login_type: &str) {
         println!("🚨 [安全监控] 用户被强制下线");
-        println!("   - 用户ID: {}", login_id);
+        println!("   - 用户ID: {login_id}");
 
         // 实际业务逻辑：
         // - 记录安全事件
@@ -176,12 +165,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 使用 Builder 模式一次性完成所有配置！
     // Use Builder pattern to complete all configuration at once!
     let manager = SaTokenConfig::builder()
-        .timeout(7200)  // 2小时过期 | 2 hours expiration
+        .timeout(7200) // 2小时过期 | 2 hours expiration
         .storage(Arc::new(MemoryStorage::new()))
-        .register_listener(Arc::new(LoggingListener))  // 日志监听器 | Logging listener
-        .register_listener(behavior_listener.clone() as Arc<dyn SaTokenListener>)  // 行为监听器 | Behavior listener
-        .register_listener(Arc::new(SecurityMonitorListener))  // 安全监听器 | Security listener
-        .register_listener(stats_listener.clone() as Arc<dyn SaTokenListener>)  // 统计监听器 | Statistics listener
+        .register_listener(Arc::new(LoggingListener)) // 日志监听器 | Logging listener
+        .register_listener(behavior_listener.clone() as Arc<dyn SaTokenListener>) // 行为监听器 | Behavior listener
+        .register_listener(Arc::new(SecurityMonitorListener)) // 安全监听器 | Security listener
+        .register_listener(stats_listener.clone() as Arc<dyn SaTokenListener>) // 统计监听器 | Statistics listener
         .build(); // 自动完成：创建 Manager + 注册监听器 + 初始化 StpUtil！
 
     // 注：虽然 build() 已经自动初始化了 StpUtil，但我们保留 manager 变量用于后续的 WebSocket 测试
@@ -295,7 +284,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let ws_sessions = behavior_listener.websocket_sessions.read().await;
     if let Some(count) = ws_sessions.get("ws_user_001") {
-        println!("用户 ws_user_001 的 WebSocket 连接数: {}", count);
+        println!("用户 ws_user_001 的 WebSocket 连接数: {count}");
     }
     println!();
 
@@ -305,11 +294,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("========================================\n");
 
     let (login_count, logout_count) = stats_listener.get_stats().await;
-    println!(
-        "总登录次数: {} (包括普通登录 + WebSocket 认证)",
-        login_count
-    );
-    println!("总登出次数: {}", logout_count);
+    println!("总登录次数: {login_count} (包括普通登录 + WebSocket 认证)");
+    println!("总登出次数: {logout_count}");
 
     println!("\n💡 事件监听说明:");
     println!("   • 普通登录: login_type = 'default'");

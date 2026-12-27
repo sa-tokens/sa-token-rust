@@ -2,6 +2,12 @@
 
 [English](/guide/oauth2.md) | 中文
 
+OAuth2 位于独立的 crate `sa-token-oauth2`（或根 crate 的 `oauth2` feature，路径为 `sa_token_rust::oauth2`）。
+
+```toml
+sa-token-oauth2 = "0.2.1"
+```
+
 `OAuth2Manager` 提供授权码、刷新、密码、客户端凭证等协议能力，状态经 `SaTokenDao` 持久化。可与现有 `SaTokenManager` 共享 Dao / 键前缀。
 
 ## 何时使用
@@ -13,7 +19,7 @@
 ## 创建 Manager
 
 ```rust
-use sa_token_core::oauth2::OAuth2Manager;
+use sa_token_oauth2::OAuth2Manager;
 use sa_token_core::SaTokenManager;
 
 // 与现有 Manager 对齐 Dao（推荐）
@@ -29,7 +35,7 @@ let oauth = OAuth2Manager::from_manager(&manager)
 密钥以 Argon2 PHC 形式存储。注册时可用明文 `client_secret`（仅内存字段，不序列化），或已哈希的 `client_secret_hash`。
 
 ```rust
-use sa_token_core::oauth2::OAuth2Client;
+use sa_token_oauth2::OAuth2Client;
 
 let client = OAuth2Client {
     client_id: "web-app".into(),
@@ -52,7 +58,7 @@ oauth.register_client(&client).await?;
 ## 授权码 + PKCE
 
 ```rust
-use sa_token_core::oauth2::{PkceChallenge, TokenIssueRequest};
+use sa_token_oauth2::{PkceChallenge, TokenIssueRequest};
 
 let pkce = PkceChallenge::from_verifier_s256(&code_verifier)?;
 let code = oauth
@@ -87,7 +93,7 @@ let token = oauth
 
 ```rust
 use async_trait::async_trait;
-use sa_token_core::oauth2::PasswordVerifier;
+use sa_token_oauth2::PasswordVerifier;
 use sa_token_core::{SaTokenError, SaTokenResult};
 use std::sync::Arc;
 
@@ -136,6 +142,7 @@ oauth.revoke_token(&token.access_token).await?;
 | Dao | 生产与业务 Manager 共用 `from_manager` / `from_dao`，避免双键空间 |
 | PKCE | 公共客户端强制；`with_require_pkce(true)` 可对机密客户端也强制 |
 | 密钥 | 存储的是 hash；校验用 `verify_client` |
+| 封禁 | 封禁账号**不会**撤销它的 OAuth2 令牌，需要时自行调用 `revoke_token` |
 
 ## 相关链接
 

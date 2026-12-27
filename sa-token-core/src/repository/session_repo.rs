@@ -1,26 +1,26 @@
-//! Session 仓储：Account-Session、Token-Session、终端列表。
+//! Session 仓储：Account-Session 与 Token-Session，只保存用户数据。
+//!
+//! 终端列表由账号登录记录提供，不在这里持久化。
 //!
 //! 键构造统一以 [`AccountNs`] 为入参，杜绝「把已命名空间化的 id 再当作
-//! login_id 传一次」这类二次拼接错误（A3-2 反模式）。
+//! `login_id` 传一次」这类二次拼接错误（A3-2 反模式）。
 //!
-//! Session repository for account sessions, token sessions and the terminal
-//! list. Every key is built from an [`AccountNs`], which structurally prevents
+//! Session repository for account and token sessions, holding user data only: the terminal
+//! list comes from the account's login record. Every key is built from an [`AccountNs`], which structurally prevents
 //! the "namespaced id passed again as a login id" bug class.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::config::SaTokenConfig;
-use crate::dao::SaTokenDao;
+use crate::dao::{Mutation, SaTokenDao, TtlRule};
 use crate::error::{SaTokenError, SaTokenResult};
 use crate::keys::{AccountNs, LoginId, SaKeys};
-use crate::session::{SaSession, SaTerminalInfo};
+use crate::session::SaSession;
 use crate::token::TokenValue;
 
 /// Session 读写与终端维护 | Session persistence and terminal bookkeeping
 pub struct SessionRepo {
     dao: Arc<SaTokenDao>,
-    config: Arc<SaTokenConfig>,
 }
 
 impl std::fmt::Debug for SessionRepo {
@@ -31,16 +31,73 @@ impl std::fmt::Debug for SessionRepo {
 
 impl SessionRepo {
     /// 构造仓储 | Construct the repository
-    pub fn new(dao: Arc<SaTokenDao>, config: Arc<SaTokenConfig>) -> Self {
-        Self { dao, config }
+    #[must_use]
+    pub fn new(dao: Arc<SaTokenDao>) -> Self {
+        Self { dao }
     }
 
-    /// Account-Session 的 TTL。
-    fn session_ttl(&self) -> Option<Duration> {
-        self.dao.default_ttl()
+    /// 写入用户数据，不保存终端列表；只延长、不缩短剩余寿命。
+    ///
+    /// 登录在登记上限（最长两个 `timeout`）内续期时不会顺带延长 Session，
+    /// 所以这里直接给足两个周期。
+    ///
+    /// Write user data without the terminal list, never shortening the lifetime. A login
+    /// may renew for up to two `timeout`s before its companions are extended again, so the
+    /// session gets both periods up front.
+    async fn put(&self, key: &str, session: &SaSession) -> SaTokenResult<()> {
+        let rule = TtlRule::AtLeast(self.dao.default_ttl().map(|d| d.saturating_mul(2)));
+        let mut stored = session.clone();
+        stored.terminal_list.clear();
+        self.dao
+            .mutate_object::<SaSession, _>(key, None, |slot| {
+                *slot = Some(stored.clone());
+                Ok(Mutation::Put(rule))
+            })
+            .await?;
+        Ok(())
     }
 
-    /// 由 (login_type, login_id) 构造账号命名空间。
+    /// 让账号 Session 和 Token-Session 至少再存活 `ttl`（`None` 为永久）。
+    /// Keep the account and token sessions alive for at least `ttl`, `None` = permanently.
+    pub(crate) async fn extend(
+        &self,
+        login_type: &str,
+        login_id: &str,
+        token: &str,
+        ttl: Option<Duration>,
+    ) -> SaTokenResult<()> {
+        let keys = self.dao.keys();
+        for key in [
+            keys.account_session(login_type, login_id),
+            keys.token_session(token),
+        ] {
+            self.dao.extend_ttl(&key, ttl).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn raw_account_session(
+        &self,
+        login_type: &str,
+        login_id: &str,
+    ) -> SaTokenResult<Option<String>> {
+        self.dao
+            .get_string(&self.dao.keys().account_session(login_type, login_id))
+            .await
+    }
+
+    /// 内容仍为 `expected` 时删除账号 Session | Delete the account session if unchanged
+    pub(crate) async fn delete_if_unchanged(
+        &self,
+        login_type: &str,
+        login_id: &str,
+        expected: &str,
+    ) -> SaTokenResult<bool> {
+        let key = self.dao.keys().account_session(login_type, login_id);
+        self.dao.cas_delete(&key, expected).await
+    }
+
+    /// 由 (`login_type`, `login_id`) 构造账号命名空间。
     fn ns(login_type: &str, login_id: &str) -> SaTokenResult<AccountNs> {
         let id =
             LoginId::try_new(login_id).map_err(|e| SaTokenError::ConfigError(e.to_string()))?;
@@ -66,7 +123,7 @@ impl SessionRepo {
         Ok(SaSession::new(ns.as_str()))
     }
 
-    /// 按 (login_type, login_id) 读取账号 Session。
+    /// 按 (`login_type`, `login_id`) 读取账号 Session。
     pub async fn get_account_session(
         &self,
         login_type: &str,
@@ -76,19 +133,13 @@ impl SessionRepo {
         self.get_by_ns(&ns).await
     }
 
-    /// 读取原始序列化快照，供补偿器恢复旧值使用（修 B1-8）。
-    pub async fn snapshot_account_session(&self, ns: &AccountNs) -> SaTokenResult<Option<String>> {
-        let key = self.account_session_key(ns)?;
-        self.dao.get_string(&key).await
-    }
-
     /// 按命名空间写入账号 Session | Persist an account session by namespace
     pub async fn save_by_ns(&self, ns: &AccountNs, session: &SaSession) -> SaTokenResult<()> {
         let key = self.account_session_key(ns)?;
-        self.dao.set_object(&key, session, self.session_ttl()).await
+        self.put(&key, session).await
     }
 
-    /// 按 (login_type, login_id) 写入账号 Session。
+    /// 按 (`login_type`, `login_id`) 写入账号 Session。
     pub async fn save_account_session(
         &self,
         login_type: &str,
@@ -111,7 +162,7 @@ impl SessionRepo {
         self.dao.delete(&key).await
     }
 
-    /// 按 (login_type, login_id) 删除账号 Session。
+    /// 按 (`login_type`, `login_id`) 删除账号 Session。
     pub async fn delete_account_session(
         &self,
         login_type: &str,
@@ -121,73 +172,7 @@ impl SessionRepo {
         self.delete_by_ns(&ns).await
     }
 
-    // ==================== 终端列表 | Terminal list ====================
-
-    /// 追加终端信息（读-改-写）。
-    pub async fn add_terminal(
-        &self,
-        ns: &AccountNs,
-        terminal: SaTerminalInfo,
-    ) -> SaTokenResult<()> {
-        let mut session = self.get_by_ns(ns).await?;
-        session.add_terminal(terminal);
-        self.save_by_ns(ns, &session).await
-    }
-
-    /// 移除终端信息，返回是否确实移除。
-    pub async fn remove_terminal(&self, ns: &AccountNs, token: &str) -> SaTokenResult<bool> {
-        let mut session = self.get_by_ns(ns).await?;
-        if session.remove_terminal(token).is_none() {
-            return Ok(false);
-        }
-        self.save_by_ns(ns, &session).await?;
-        Ok(true)
-    }
-
-    /// 终端数量 | Terminal count
-    pub async fn terminal_count(&self, ns: &AccountNs) -> SaTokenResult<usize> {
-        Ok(self.get_by_ns(ns).await?.terminal_count())
-    }
-
-    /// 按设备类型过滤终端列表 | Terminal list filtered by device type
-    pub async fn get_terminal_list(
-        &self,
-        ns: &AccountNs,
-        device_type: Option<&str>,
-    ) -> SaTokenResult<Vec<SaTerminalInfo>> {
-        Ok(self
-            .get_by_ns(ns)
-            .await?
-            .get_terminal_list_by_device_type(device_type))
-    }
-
-    /// 按设备类型过滤 token 列表 | Token list filtered by device type
-    pub async fn get_token_list(
-        &self,
-        ns: &AccountNs,
-        device_type: Option<&str>,
-    ) -> SaTokenResult<Vec<String>> {
-        Ok(self
-            .get_by_ns(ns)
-            .await?
-            .get_token_value_list_by_device_type(device_type))
-    }
-
-    /// 按 token 反查单个终端 | Look up a single terminal by token
-    pub async fn get_terminal(
-        &self,
-        ns: &AccountNs,
-        token: &str,
-    ) -> SaTokenResult<Option<SaTerminalInfo>> {
-        Ok(self.get_by_ns(ns).await?.get_terminal(token).cloned())
-    }
-
     // ==================== Token-Session ====================
-
-    /// Token-Session 的 TTL 与 token 本体一致（token 消失后 session 无意义）。
-    fn token_session_ttl(&self) -> Option<Duration> {
-        self.dao.default_ttl()
-    }
 
     /// 立即创建空的 Token-Session（`right_now_create_token_session`）。
     pub async fn create_token_session(&self, token: &TokenValue) -> SaTokenResult<()> {
@@ -202,9 +187,7 @@ impl SessionRepo {
         session: &SaSession,
     ) -> SaTokenResult<()> {
         let key = self.dao.keys().token_session(token.as_str());
-        self.dao
-            .set_object(&key, session, self.token_session_ttl())
-            .await
+        self.put(&key, session).await
     }
 
     /// 读取 Token-Session | Read a token session
@@ -218,15 +201,5 @@ impl SessionRepo {
         self.dao
             .delete(&self.dao.keys().token_session(token.as_str()))
             .await
-    }
-
-    /// Token-Session 存储键（供补偿器登记删除动作）。
-    pub fn token_session_key(&self, token: &str) -> String {
-        self.dao.keys().token_session(token)
-    }
-
-    /// 配置引用（`is_logout_keep_token_session` 等判定用）。
-    pub fn config(&self) -> &Arc<SaTokenConfig> {
-        &self.config
     }
 }

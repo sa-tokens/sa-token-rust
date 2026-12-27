@@ -2,12 +2,14 @@
 //
 //! 请求/响应上下文适配器trait定义
 
-use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
 
 /// 请求上下文trait
 ///
-/// 各个Web框架需要为其Request类型实现这个trait
+/// 各个 Web 框架需要为其 `Request` 类型实现这个 trait
 pub trait SaRequest {
     /// 获取请求头
     fn get_header(&self, name: &str) -> Option<String>;
@@ -58,11 +60,34 @@ pub trait SaRequest {
     fn get_user_agent(&self) -> Option<String> {
         self.get_header("user-agent")
     }
+
+    // ---------- 借用版本：默认转发到 `get_*`，适配器可以覆盖以避免分配 ----------
+    // ---------- Borrowing versions: forward to `get_*`; override to avoid allocating ----------
+
+    /// 请求头，名称不区分大小写 | A header, matched case-insensitively
+    fn header(&self, name: &str) -> Option<Cow<'_, str>> {
+        self.get_header(name).map(Cow::Owned)
+    }
+
+    /// Cookie 的值 | Value of a cookie
+    fn cookie(&self, name: &str) -> Option<Cow<'_, str>> {
+        self.get_cookie(name).map(Cow::Owned)
+    }
+
+    /// 查询参数，已解码 | A query parameter, decoded
+    fn query(&self, name: &str) -> Option<Cow<'_, str>> {
+        self.get_param(name).map(Cow::Owned)
+    }
+
+    /// 请求路径，不含查询串 | Request path without the query string
+    fn path(&self) -> Cow<'_, str> {
+        Cow::Owned(self.get_path())
+    }
 }
 
 /// 响应上下文trait
 ///
-/// 各个Web框架需要为其Response类型实现这个trait
+/// 各个 Web 框架需要为其 `Response` 类型实现这个 trait
 pub trait SaResponse {
     /// 设置响应头
     fn set_header(&mut self, name: &str, value: &str);
@@ -107,11 +132,11 @@ pub struct CookieOptions {
     /// 是否安全（仅HTTPS）
     pub secure: bool,
 
-    /// SameSite属性
+    /// `SameSite` 属性 | `SameSite` attribute
     pub same_site: Option<SameSite>,
 }
 
-/// SameSite 属性 | SameSite attribute
+/// `SameSite` 属性 | `SameSite` attribute
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum SameSite {
     /// Strict
@@ -126,9 +151,9 @@ pub enum SameSite {
 impl std::fmt::Display for SameSite {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            SameSite::Strict => write!(f, "Strict"),
-            SameSite::Lax => write!(f, "Lax"),
-            SameSite::None => write!(f, "None"),
+            Self::Strict => write!(f, "Strict"),
+            Self::Lax => write!(f, "Lax"),
+            Self::None => write!(f, "None"),
         }
     }
 }

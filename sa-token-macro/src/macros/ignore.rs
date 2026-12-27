@@ -1,6 +1,6 @@
 // Author: 金书记 | Author: Jin Shuji
-//! Skip inserting StpUtil checks on this item.
-//! 本 item 不插入 StpUtil 检查。
+//! Skip inserting `StpUtil` checks on this item.
+//! 本 item 不插入 `StpUtil` 检查。
 //!
 //! This does **not** skip framework middleware. Use `PathAuthConfig::exclude` for that.
 //! **不会**跳过框架中间件。中间件放行请用 `PathAuthConfig::exclude`。

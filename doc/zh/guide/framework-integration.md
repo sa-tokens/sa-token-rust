@@ -46,10 +46,10 @@ async fn me(SaTokenExtractor(token): SaTokenExtractor) -> String {
 
 ## Actix-web：Middleware
 
-门面默认 **`v4`**。feature **`v5` 仅为占位**，单独启用会 `compile_error!`，生产请用 `v4`。
+默认 feature 为 `actix-4`，对应 Actix-web 4。
 
 ```toml
-sa-token-plugin-actix-web = "0.2.0" # default features = ["v4", ...]
+sa-token-plugin-actix-web = "0.2.1" # 默认启用 actix-4 和 memory
 ```
 
 ```rust
@@ -76,11 +76,37 @@ HttpServer::new(move || {
 | Poem | `sa-token-plugin-poem` | `SaTokenLayer::with_path_auth` |
 | Warp | `sa-token-plugin-warp` | 一体化 |
 | Tide | `sa-token-plugin-tide` | 一体化 |
-| Rocket | `sa-token-plugin-rocket` | 门面，feature 选大版本 |
-| Salvo | `sa-token-plugin-salvo` | 门面 |
-| Gotham | `sa-token-plugin-gotham` | 门面 |
-| Ntex | `sa-token-plugin-ntex` | 门面 |
+| Rocket | `sa-token-plugin-rocket` | 处理函数需要包装，见下文 |
+| Salvo | `sa-token-plugin-salvo` | Handler |
+| Gotham | `sa-token-plugin-gotham` | Middleware |
+| Ntex | `sa-token-plugin-ntex` | Middleware |
 | Tonic | `sa-token-plugin-tonic` | gRPC Layer + PathAuth |
+
+## Rocket 与 Warp：处理函数的上下文
+
+这两个框架的中间件无法包裹处理函数。要在处理函数里使用 `StpUtil::*_current` 或 `#[sa_check_*]` 宏，需要显式建立请求上下文；否则它们一律返回未登录。
+
+```rust
+// Rocket：包装路由
+use sa_token_plugin_rocket::{SaTokenLayer, SaTokenRoutes};
+
+rocket::build()
+    .attach(SaTokenLayer::new(state.clone()))
+    .mount("/", routes![me, admin].with_sa_token(&state));
+
+// Warp：在 and_then 内使用 TokenData::scope
+use sa_token_plugin_warp::{TokenData, sa_token_filter};
+
+let me = warp::path!("me")
+    .and(sa_token_filter(state.clone(), None))
+    .and_then(|auth: TokenData| async move { auth.scope(me_handler()).await });
+```
+
+不想包装时，Rocket 可以用守卫 `LoginIdGuard`、`SaCtx`，Warp 可以直接读 `TokenData`。
+
+## 拒绝时的状态码
+
+所有插件一致：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503（gRPC 为对应的状态码）。旧的 `sa-token-plugin-*-vN` crate 只做转发，已弃用。
 
 ## Token 读取（token_io）
 

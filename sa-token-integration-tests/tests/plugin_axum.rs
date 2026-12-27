@@ -1,6 +1,13 @@
-//! Axum 插件：真实 Header / Cookie / Query / Bearer 注入、Layer 401、path_auth、宏运行时校验。
+//! Axum 插件：真实 Header / Cookie / Query / Bearer 注入、Layer 401、`path_auth`、宏运行时校验。
 //!
 //! 过期用灰盒拨钟（`expire_token`），禁止 sleep。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test helpers fail by panicking"
+)]
 
 mod common;
 
@@ -66,7 +73,7 @@ fn request_without_token(uri: &str) -> Request<Body> {
         .expect("request")
 }
 
-/// 回显 extensions 中的 login_id；无则 `no_login`。
+/// 回显 extensions 中的 `login_id`；无则 `no_login`。
 #[derive(Clone)]
 struct EchoLoginIdSvc;
 
@@ -84,8 +91,7 @@ impl Service<Request<Body>> for EchoLoginIdSvc {
             let login_id = req
                 .extensions()
                 .get::<SaLoginId>()
-                .map(|id| id.0.clone())
-                .unwrap_or_else(|| "no_login".to_string());
+                .map_or_else(|| "no_login".to_string(), |id| id.0.clone());
             Ok(Response::new(Body::from(login_id)))
         })
     }
@@ -220,7 +226,7 @@ async fn test_sa_token_layer_allows_request_without_token() {
     assert_eq!(body_str(res).await, "no_login");
 }
 
-/// 无 path_auth：过期 token 不注入 login_id，仍 200（勿命名为 rejects）。
+/// 无 `path_auth`：过期 token 不注入 `login_id`，仍 200（勿命名为 rejects）。
 #[tokio::test]
 async fn test_sa_token_layer_expired_token_skips_login_id_without_path_auth() {
     let mgr = setup::fresh_manager();
@@ -278,7 +284,7 @@ async fn test_check_login_layer_returns_401_without_login_id() {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// SaTokenLayer 不注入过期 token 的 login_id → SaCheckLoginLayer 返回 401。
+/// `SaTokenLayer` 不注入过期 token 的 `login_id` → `SaCheckLoginLayer` 返回 401。
 #[tokio::test]
 async fn test_check_login_layer_returns_401_with_expired_token() {
     let mgr = setup::fresh_manager();

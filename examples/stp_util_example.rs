@@ -1,26 +1,12 @@
-// Author: 金书记
-//
-//! StpUtil 使用示例 - 完整功能展示
-//! StpUtil Usage Example - Complete Features Demo
+//! `StpUtil` 使用示例 - 完整功能展示
+//! `StpUtil` Usage Example - Complete Features Demo
 //!
-//! 演示如何使用 StpUtil 工具类的所有功能
-//! Demonstrates all features of the StpUtil utility class
+//! 演示如何使用 `StpUtil` 工具类的所有功能
+//! Demonstrates all features of the `StpUtil` utility class
 //!
-//! ## 导入方式 | Import Methods
-//!
-//! ### 方式1: 独立使用核心库（本示例）| Method 1: Use Core Library (This Example)
-//! ```ignore
-//! use sa_token_core::{StpUtil, SaTokenManager, SaTokenConfig};
-//! use sa_token_storage_memory::MemoryStorage;
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）| Method 2: Use Web Framework Plugin (Recommended)
-//! ```toml
-//! [dependencies]
-//! sa-token-plugin-axum = "0.1.3"  // 一站式包 | All-in-one package
-//! ```
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // StpUtil 和所有功能已重新导出！| StpUtil and all features re-exported!
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example stp_util_example
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
@@ -41,24 +27,15 @@ struct DemoListener;
 #[async_trait]
 impl SaTokenListener for DemoListener {
     async fn on_login(&self, login_id: &str, _token: &str, _login_type: &str) {
-        println!(
-            "   🎧 [事件监听 | Event] 用户登录 | User Login: {}",
-            login_id
-        );
+        println!("   🎧 [事件监听 | Event] 用户登录 | User Login: {login_id}");
     }
 
     async fn on_logout(&self, login_id: &str, _token: &str, _login_type: &str) {
-        println!(
-            "   🎧 [事件监听 | Event] 用户登出 | User Logout: {}",
-            login_id
-        );
+        println!("   🎧 [事件监听 | Event] 用户登出 | User Logout: {login_id}");
     }
 
     async fn on_kick_out(&self, login_id: &str, _token: &str, _login_type: &str) {
-        println!(
-            "   🎧 [事件监听 | Event] 用户被踢出 | User Kicked Out: {}",
-            login_id
-        );
+        println!("   🎧 [事件监听 | Event] 用户被踢出 | User Kicked Out: {login_id}");
     }
 }
 
@@ -78,12 +55,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize with builder pattern, complete all configuration in one line!
     let manager = SaTokenConfig::builder()
         .token_name("Authorization")
-        .timeout(7200)  // 2小时 | 2 hours
-        .active_timeout(1800)  // 30分钟无操作超时 | 30 min idle timeout
-        .is_concurrent(true)  // 允许多端登录 | Allow multi-device login
-        .token_style(TokenStyle::Uuid)  // UUID 风格 | UUID style
+        .timeout(7200) // 2小时 | 2 hours
+        .active_timeout(1800) // 30分钟无操作超时 | 30 min idle timeout
+        .is_concurrent(true) // 允许多端登录 | Allow multi-device login
+        .token_style(TokenStyle::Uuid) // UUID 风格 | UUID style
         .storage(Arc::new(MemoryStorage::new()))
-        .register_listener(Arc::new(DemoListener))  // 注册事件监听器 | Register event listener
+        .register_listener(Arc::new(DemoListener)) // 注册事件监听器 | Register event listener
         .build(); // 自动完成：创建 Manager + 注册监听器 + 初始化 StpUtil！
     // Auto-complete: Create Manager + Register Listeners + Initialize StpUtil!
 
@@ -104,7 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 方式1: 最简单的登录方式 | Method 1: Simplest login method
     let token = StpUtil::login(user_id).await?;
     println!("✅ 方式1 - 简单登录 | Method 1 - Simple Login:");
-    println!("   StpUtil::login(\"{}\")", user_id);
+    println!("   StpUtil::login(\"{user_id}\")");
     println!("   Token: {}\n", token.as_str());
 
     // 方式2: 使用 login_with_options 自定义多个字段 | Method 2: Use login_with_options with custom fields
@@ -195,8 +172,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 验证登录（抛出异常）| Validate login (throws exception)
     match StpUtil::check_login(&token).await {
-        Ok(_) => println!("✅ 登录验证通过 | Login validation passed"),
-        Err(e) => println!("❌ 登录验证失败 | Login validation failed: {}", e),
+        Ok(()) => println!("✅ 登录验证通过 | Login validation passed"),
+        Err(e) => println!("❌ 登录验证失败 | Login validation failed: {e}"),
     }
     println!();
 
@@ -207,7 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("{}", "─".repeat(60));
 
     let login_id = StpUtil::get_login_id(&token).await?;
-    println!("✅ 登录 ID | Login ID: {}", login_id);
+    println!("✅ 登录 ID | Login ID: {login_id}");
 
     let token_info = StpUtil::get_token_info(&token).await?;
     println!("✅ Token 完整信息 | Token Complete Info:");
@@ -240,10 +217,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let balance: Option<f64> = StpUtil::get_session_value(&login_id, "balance").await?;
 
     println!("✅ Session 数据 | Session Data:");
-    println!("   - 用户名 | Username: {:?}", username);
-    println!("   - 年龄 | Age: {:?}", age);
-    println!("   - VIP状态 | VIP Status: {:?}", is_vip);
-    println!("   - 余额 | Balance: {:?}", balance);
+    println!("   - 用户名 | Username: {username:?}");
+    println!("   - 年龄 | Age: {age:?}");
+    println!("   - VIP状态 | VIP Status: {is_vip:?}");
+    println!("   - 余额 | Balance: {balance:?}");
     println!();
 
     // ========================================
@@ -254,7 +231,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(timeout) = StpUtil::get_token_timeout(&token).await? {
         println!("✅ 当前剩余时间 | Current Remaining Time:");
-        println!("   - {} 秒 | seconds", timeout);
+        println!("   - {timeout} 秒 | seconds");
         println!("   - {} 分钟 | minutes", timeout / 60);
         println!("   - {} 小时 | hours", timeout / 3600);
     }
@@ -264,10 +241,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("✅ Token 已续期 | Token renewed: 3600s (1h)");
 
     if let Some(new_timeout) = StpUtil::get_token_timeout(&token).await? {
-        println!(
-            "   新的剩余时间 | New Remaining Time: {} 秒 | seconds",
-            new_timeout
-        );
+        println!("   新的剩余时间 | New Remaining Time: {new_timeout} 秒 | seconds");
     }
     println!();
 
@@ -364,10 +338,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 使用 login_id 登出所有设备 | Logout all devices by login_id
     StpUtil::logout_by_login_id(user_id).await?;
-    println!(
-        "✅ 用户 {} 所有设备已登出 | User {} logged out from all devices",
-        user_id, user_id
-    );
+    println!("✅ 用户 {user_id} 所有设备已登出 | User {user_id} logged out from all devices");
 
     println!("\n   最终状态检查 | Final status check:");
     println!(
@@ -396,7 +367,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let new_user = "user_admin";
     let _admin_token = StpUtil::login(new_user).await?;
-    println!("✅ 新用户登录 | New user logged in: {}", new_user);
+    println!("✅ 新用户登录 | New user logged in: {new_user}");
 
     // 设置复杂的 Session 数据 | Set complex Session data
     StpUtil::set_session_value(
@@ -486,7 +457,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n📝 批量登出 | Batch logout");
     for &user in &users {
         StpUtil::logout_by_login_id(user).await?;
-        println!("   ✓ {} 已登出 | logged out", user);
+        println!("   ✓ {user} 已登出 | logged out");
     }
     println!();
 
@@ -499,13 +470,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let invalid_token = "invalid-token-12345".to_string().into();
 
     match StpUtil::check_login(&invalid_token).await {
-        Ok(_) => println!("   验证通过 | Validation passed"),
-        Err(e) => println!("✅ 正确捕获错误 | Correctly caught error: {}", e),
+        Ok(()) => println!("   验证通过 | Validation passed"),
+        Err(e) => println!("✅ 正确捕获错误 | Correctly caught error: {e}"),
     }
 
     match StpUtil::get_login_id(&invalid_token).await {
-        Ok(id) => println!("   获取到 ID | Got ID: {}", id),
-        Err(e) => println!("✅ 正确捕获错误 | Correctly caught error: {}", e),
+        Ok(id) => println!("   获取到 ID | Got ID: {id}"),
+        Err(e) => println!("✅ 正确捕获错误 | Correctly caught error: {e}"),
     }
     println!();
 

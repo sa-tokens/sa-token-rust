@@ -1,5 +1,4 @@
-// 中文 | English
-// Prost 构建脚本 | Prost build script
+//! Prost 构建脚本 | Prost build script
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tonic_build::configure()

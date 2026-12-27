@@ -112,17 +112,8 @@ if ($Verify -eq "1") {
 
     Write-Host "  [2/4] cargo clippy -D warnings"
     Invoke-CargoChecked -Step "cargo clippy" -CargoArgs @(
-        "clippy", "--workspace", "--all-targets", "--manifest-path", $manifest, "--",
-        "-D", "warnings",
-        "-A", "clippy::unwrap_used",
-        "-A", "clippy::expect_used",
-        "-A", "clippy::panic",
-        "-A", "clippy::indexing_slicing",
-        "-A", "clippy::unwrap_in_result",
-        "-A", "missing_docs",
-        "-A", "unreachable_pub",
-        "-A", "missing_debug_implementations",
-        "-A", "unused_qualifications"
+        "clippy", "--workspace", "--all-targets", "--all-features",
+        "--manifest-path", $manifest, "--", "-D", "warnings"
     )
 
     Write-Host "  [3/4] cargo test --workspace"
@@ -142,31 +133,34 @@ if ($Verify -eq "1") {
     Write-Host "Quality gate passed."
 }
 
-# Publish order: foundations, versioned plugins, then facades and the root package.
+# Publish order: foundations, extensions, plugins, forwarders under old names, root package.
 $crates = @(
     "sa-token-adapter\Cargo.toml",
+    "sa-token-storage-testkit\Cargo.toml",
     "sa-token-storage-memory\Cargo.toml",
     "sa-token-storage-redis\Cargo.toml",
     "sa-token-core\Cargo.toml",
     "sa-token-macro\Cargo.toml",
     "sa-token-storage-database\Cargo.toml",
+    "sa-token-oauth2\Cargo.toml",
+    "sa-token-sso\Cargo.toml",
+    "sa-token-online\Cargo.toml",
     "sa-token-plugin-common\Cargo.toml",
     "sa-token-plugin-axum\Cargo.toml",
+    "sa-token-plugin-actix-web\Cargo.toml",
     "sa-token-plugin-poem\Cargo.toml",
+    "sa-token-plugin-rocket\Cargo.toml",
+    "sa-token-plugin-salvo\Cargo.toml",
     "sa-token-plugin-tide\Cargo.toml",
     "sa-token-plugin-warp\Cargo.toml",
-    "sa-token-plugin-actix-web-v4\Cargo.toml",
-    "sa-token-plugin-actix-web-v5\Cargo.toml",
-    "sa-token-plugin-actix-web\Cargo.toml",
-    "sa-token-plugin-rocket-v05\Cargo.toml",
-    "sa-token-plugin-rocket\Cargo.toml",
-    "sa-token-plugin-salvo-v079\Cargo.toml",
-    "sa-token-plugin-salvo\Cargo.toml",
-    "sa-token-plugin-gotham-v074\Cargo.toml",
     "sa-token-plugin-gotham\Cargo.toml",
-    "sa-token-plugin-ntex-v212\Cargo.toml",
     "sa-token-plugin-ntex\Cargo.toml",
     "sa-token-plugin-tonic\Cargo.toml",
+    "sa-token-plugin-actix-web-v4\Cargo.toml",
+    "sa-token-plugin-rocket-v05\Cargo.toml",
+    "sa-token-plugin-salvo-v079\Cargo.toml",
+    "sa-token-plugin-gotham-v074\Cargo.toml",
+    "sa-token-plugin-ntex-v212\Cargo.toml",
     "Cargo.toml"
 )
 

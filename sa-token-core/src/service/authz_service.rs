@@ -10,6 +10,7 @@
 //! decides between a custom data source and storage.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::config::{GrantWritePolicy, SaTokenConfig};
 use crate::context::SaTokenContext;
@@ -19,6 +20,8 @@ use crate::permission::{AntPermissionMatcher, ExactMatcher, PermissionMatcher};
 use crate::repository::GrantRepo;
 use crate::service::grant_cache::{GrantCache, GrantKind};
 use crate::stp_interface::{StorageStpInterface, StpInterface};
+
+static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// 授权领域服务 | Authorization domain service
 pub struct AuthzService {
@@ -30,6 +33,8 @@ pub struct AuthzService {
     cache: Option<Arc<GrantCache>>,
     write_policy: GrantWritePolicy,
     request_scope: bool,
+    /// 区分请求内授权快照的来源 | Tells apart the sources of a request's grant snapshot
+    source_id: u64,
     event_bus: SaTokenEventBus,
 }
 
@@ -39,12 +44,13 @@ impl std::fmt::Debug for AuthzService {
             .field("has_custom_iface", &self.custom_iface.is_some())
             .field("write_policy", &self.write_policy)
             .field("request_scope", &self.request_scope)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl AuthzService {
     /// 构造授权服务 | Construct the authorization service
+    #[must_use]
     pub fn new(
         grant_repo: Arc<GrantRepo>,
         config: &SaTokenConfig,
@@ -53,7 +59,7 @@ impl AuthzService {
     ) -> Self {
         let storage_iface = Arc::new(StorageStpInterface::new(Arc::clone(&grant_repo)));
 
-        let role_matcher: Arc<dyn PermissionMatcher> = if config.role_wildcard {
+        let role_matcher: Arc<dyn PermissionMatcher> = if config.grants.role_wildcard {
             Arc::new(AntPermissionMatcher)
         } else {
             Arc::new(ExactMatcher)
@@ -66,35 +72,41 @@ impl AuthzService {
             perm_matcher: Arc::new(AntPermissionMatcher),
             role_matcher,
             cache: GrantCache::from_config(config),
-            write_policy: config.grant_write_policy,
-            request_scope: config.grant_request_scope,
+            write_policy: config.grants.write_policy,
+            request_scope: config.grants.request_scope,
+            source_id: NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed),
             event_bus,
         }
     }
 
     /// 替换权限匹配策略 | Replace the permission matching strategy
+    #[must_use]
     pub fn with_permission_matcher(mut self, matcher: Arc<dyn PermissionMatcher>) -> Self {
         self.perm_matcher = matcher;
         self
     }
 
     /// 替换角色匹配策略 | Replace the role matching strategy
+    #[must_use]
     pub fn with_role_matcher(mut self, matcher: Arc<dyn PermissionMatcher>) -> Self {
         self.role_matcher = matcher;
         self
     }
 
     /// 当前权限匹配策略 | Current permission matcher
+    #[must_use]
     pub fn permission_matcher(&self) -> &Arc<dyn PermissionMatcher> {
         &self.perm_matcher
     }
 
     /// 当前角色匹配策略 | Current role matcher
+    #[must_use]
     pub fn role_matcher(&self) -> &Arc<dyn PermissionMatcher> {
         &self.role_matcher
     }
 
     /// 是否已注入自定义数据源 | Whether a custom data source is injected
+    #[must_use]
     pub fn has_custom_interface(&self) -> bool {
         self.custom_iface.is_some()
     }
@@ -134,15 +146,12 @@ impl AuthzService {
     ) -> SaTokenResult<Arc<[String]>> {
         let key = GrantCache::cache_key(kind, login_type, login_id);
 
-        let scope = if self.request_scope {
-            SaTokenContext::current_grant_scope()
-        } else {
-            None
-        };
-        if let Some(scope) = scope.as_ref() {
-            if let Some(hit) = scope.get(&key) {
-                return Ok(hit);
-            }
+        let request = self.request();
+        if let Some(hit) = request
+            .as_ref()
+            .and_then(|ctx| ctx.cached_grants(self.source_id, &key))
+        {
+            return Ok(hit);
         }
 
         let value: Arc<[String]> = match self.cache.as_ref() {
@@ -154,8 +163,8 @@ impl AuthzService {
             None => Arc::from(self.fetch(kind, login_type, login_id).await?),
         };
 
-        if let Some(scope) = scope {
-            scope.put(key, Arc::clone(&value));
+        if let Some(request) = request {
+            request.cache_grants(self.source_id, key, Arc::clone(&value));
         }
 
         Ok(value)
@@ -191,28 +200,20 @@ impl AuthzService {
     /// 写后处理：失效两级缓存 + 发布变更事件。
     /// Post-write hook: invalidate both cache tiers, then publish the event.
     async fn after_write(&self, login_type: &str, login_id: &str) {
-        if let Some(cache) = self.cache.as_ref() {
-            cache.invalidate_account(login_type, login_id);
+        self.invalidate_account(login_type, login_id);
+        if self.event_bus.has_listeners() {
+            self.event_bus
+                .publish(SaTokenEvent::grant_changed(login_id, login_type))
+                .await;
         }
+    }
 
-        if self.request_scope {
-            if let Some(scope) = SaTokenContext::current_grant_scope() {
-                scope.remove(&GrantCache::cache_key(
-                    GrantKind::Permission,
-                    login_type,
-                    login_id,
-                ));
-                scope.remove(&GrantCache::cache_key(
-                    GrantKind::Role,
-                    login_type,
-                    login_id,
-                ));
-            }
-        }
-
-        self.event_bus
-            .publish(SaTokenEvent::grant_changed(login_id, login_type))
-            .await;
+    /// 当前请求的上下文；未开启请求级快照时为 `None`
+    /// Context of the current request, `None` unless request snapshots are enabled
+    fn request(&self) -> Option<SaTokenContext> {
+        self.request_scope
+            .then(SaTokenContext::try_current)
+            .flatten()
     }
 
     // ==================== 读 | Reads ====================
@@ -567,19 +568,10 @@ impl AuthzService {
         if let Some(cache) = self.cache.as_ref() {
             cache.invalidate_account(login_type, login_id);
         }
-        if self.request_scope {
-            if let Some(scope) = SaTokenContext::current_grant_scope() {
-                scope.remove(&GrantCache::cache_key(
-                    GrantKind::Permission,
-                    login_type,
-                    login_id,
-                ));
-                scope.remove(&GrantCache::cache_key(
-                    GrantKind::Role,
-                    login_type,
-                    login_id,
-                ));
-            }
+        if let Some(request) = self.request() {
+            let keys = [GrantKind::Permission, GrantKind::Role]
+                .map(|kind| GrantCache::cache_key(kind, login_type, login_id));
+            request.forget_grants(self.source_id, |key| keys.iter().any(|k| k == key));
         }
     }
 
@@ -588,14 +580,13 @@ impl AuthzService {
         if let Some(cache) = self.cache.as_ref() {
             cache.clear();
         }
-        if self.request_scope {
-            if let Some(scope) = SaTokenContext::current_grant_scope() {
-                scope.clear();
-            }
+        if let Some(request) = self.request() {
+            request.forget_grants(self.source_id, |_| true);
         }
     }
 
     /// 当前缓存条目数（诊断用）| Cached entry count for diagnostics
+    #[must_use]
     pub fn cache_len(&self) -> usize {
         self.cache.as_ref().map_or(0, |c| c.len())
     }

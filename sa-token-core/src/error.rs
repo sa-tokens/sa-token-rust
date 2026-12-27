@@ -9,6 +9,7 @@ pub type SaTokenResult<T> = Result<T, SaTokenError>;
 
 /// Unified error type for sa-token-core | sa-token-core 统一错误类型
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum SaTokenError {
     // ============ Basic Token Errors | 基础 Token 错误 ============
     /// Token not found or expired | Token 不存在或已过期
@@ -98,13 +99,18 @@ pub enum SaTokenError {
     #[error("Invalid refresh token data")]
     RefreshTokenInvalidData,
 
-    /// Refresh token missing login_id | 刷新令牌缺少 login_id
+    /// Refresh token missing `login_id` | 刷新令牌缺少 `login_id`
     #[error("Missing login_id in refresh token")]
     RefreshTokenMissingLoginId,
 
     /// Refresh token expire time format invalid | 刷新令牌过期时间格式无效
     #[error("Invalid expire time format in refresh token")]
     RefreshTokenInvalidExpireTime,
+
+    /// A refresh token that had already been replaced was used again; its login was revoked
+    /// 已被替换的刷新令牌再次使用，对应的登录已撤销
+    #[error("Refresh token was already used")]
+    RefreshTokenReused,
 
     // ============ Token Validation Errors | Token 验证错误 ============
     /// Token string is empty | Token 为空
@@ -120,19 +126,19 @@ pub enum SaTokenError {
     LoginIdNotNumber,
 
     // ============ OAuth2 Errors | OAuth2 错误 ============
-    /// OAuth2 client not found | OAuth2 客户端不存在
+    /// `OAuth2` client not found | `OAuth2` 客户端不存在
     #[error("OAuth2 client not found")]
     OAuth2ClientNotFound,
 
-    /// Invalid OAuth2 client credentials | OAuth2 客户端凭据无效
+    /// Invalid `OAuth2` client credentials | `OAuth2` 客户端凭据无效
     #[error("Invalid client credentials")]
     OAuth2InvalidCredentials,
 
-    /// OAuth2 client id mismatch | OAuth2 客户端 ID 不匹配
+    /// `OAuth2` client id mismatch | `OAuth2` 客户端 ID 不匹配
     #[error("Client ID mismatch")]
     OAuth2ClientIdMismatch,
 
-    /// OAuth2 redirect URI mismatch | OAuth2 回调地址不匹配
+    /// `OAuth2` redirect URI mismatch | `OAuth2` 回调地址不匹配
     #[error("Redirect URI mismatch")]
     OAuth2RedirectUriMismatch,
 
@@ -148,15 +154,15 @@ pub enum SaTokenError {
     #[error("Refresh token not found or expired")]
     OAuth2RefreshTokenNotFound,
 
-    /// Invalid OAuth2 refresh token data | OAuth2 刷新令牌数据无效
+    /// Invalid `OAuth2` refresh token data | `OAuth2` 刷新令牌数据无效
     #[error("Invalid refresh token data")]
     OAuth2InvalidRefreshToken,
 
-    /// Invalid OAuth2 scope data | OAuth2 scope 数据无效
+    /// Invalid `OAuth2` scope data | `OAuth2` scope 数据无效
     #[error("Invalid scope data")]
     OAuth2InvalidScope,
 
-    /// PKCE code_verifier required | 需要 PKCE code_verifier
+    /// PKCE `code_verifier` required | 需要 PKCE `code_verifier`
     #[error("OAuth2 PKCE code_verifier required")]
     OAuth2PkceRequired,
 
@@ -168,7 +174,7 @@ pub enum SaTokenError {
     #[error("OAuth2 token revoke failed: {0}")]
     OAuth2TokenRevokeFailed(String),
 
-    /// Unsupported OAuth2 grant type | 不支持的授权类型
+    /// Unsupported `OAuth2` grant type | 不支持的授权类型
     #[error("OAuth2 unsupported grant type")]
     OAuth2UnsupportedGrant,
 
@@ -235,8 +241,8 @@ pub enum SaTokenError {
     #[error("Temp token not found")]
     TempTokenNotFound,
 
-    /// Temp token past expire_at.
-    /// 临时令牌已过 expire_at。
+    /// Temp token past `expire_at`.
+    /// 临时令牌已过 `expire_at`。
     #[error("Temp token has expired")]
     TempTokenExpired,
 
@@ -255,6 +261,11 @@ pub enum SaTokenError {
     /// Underlying storage failure | 底层存储失败
     #[error("Storage error: {0}")]
     StorageError(String),
+
+    /// Too many concurrent updates of one record; retry later
+    /// 同一条记录的并发更新过多，请稍后重试
+    #[error("Storage conflict: too many concurrent updates")]
+    StorageConflict,
 
     /// Invalid configuration | 配置无效
     #[error("Configuration error: {0}")]
@@ -293,12 +304,14 @@ impl SaTokenError {
     /// let err = SaTokenError::NotLogin;
     /// assert_eq!(err.message(), "User not logged in");
     /// ```
+    #[must_use]
     pub fn message(&self) -> String {
         self.to_string()
     }
 
     /// Whether this is an authentication (login/token) error.
     /// 是否为认证（登录/Token）类错误。
+    #[must_use]
     pub fn is_auth_error(&self) -> bool {
         matches!(
             self,
@@ -314,6 +327,7 @@ impl SaTokenError {
 
     /// Whether this is an authorization (permission/role) error.
     /// 是否为授权（权限/角色）类错误。
+    #[must_use]
     pub fn is_authz_error(&self) -> bool {
         matches!(
             self,
@@ -321,10 +335,11 @@ impl SaTokenError {
         )
     }
 
-    /// 是否为存储层故障（与「未登录 / token 无效」区分，供 PathAuth 返回 503）
-    /// Whether this is a storage-layer failure (PathAuth should map to 503, not 401).
+    /// 是否为存储层故障（与「未登录 / token 无效」区分，供 `PathAuth` 返回 503）
+    /// Whether this is a storage-layer failure (`PathAuth` should map to 503, not 401).
+    #[must_use]
     pub fn is_storage_error(&self) -> bool {
-        matches!(self, Self::StorageError(_))
+        matches!(self, Self::StorageError(_) | Self::StorageConflict)
     }
 }
 

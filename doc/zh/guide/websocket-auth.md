@@ -2,6 +2,8 @@
 
 [English](/guide/websocket-auth.md) | 中文
 
+WebSocket 鉴权位于独立的 crate `sa-token-online`（或根 crate 的 `online` feature）。
+
 握手阶段用 `WsAuthManager` 从 Header / Query 取 token 并校验。读 token 规则与 HTTP 一致（`token_io`，含可选 `token_prefix`）。
 
 ## 何时使用
@@ -12,11 +14,11 @@
 ## 最小示例
 
 ```rust
-use sa_token_core::WsAuthManager;
+use sa_token_online::WsAuthManager;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-let ws_auth = WsAuthManager::new(Arc::new(manager));
+let ws_auth = WsAuthManager::new(manager.clone());
 
 let mut headers = HashMap::new();
 headers.insert(
@@ -31,7 +33,7 @@ let info = ws_auth.authenticate(&headers, &query).await?;
 let login_id = ws_auth.verify_token(&info.token).await?;
 ```
 
-成功后会发布 `login_type = "websocket"` 的 Login 事件。若 Manager 挂了 `OnlineManager`，会 `mark_online`（presence 绑定连接，不等于「仅有 HTTP token」）。
+成功后会发布 `login_type = "websocket"` 的 Login 事件。若用 `.with_online(online)` 关联了 `OnlineManager`，会 `mark_online`（presence 绑定连接，不等于「仅有 HTTP token」）。
 
 ## Token 读取
 
@@ -44,7 +46,7 @@ let login_id = ws_auth.verify_token(&info.token).await?;
 自定义提取：
 
 ```rust
-use sa_token_core::{WsAuthManager, WsTokenExtractor};
+use sa_token_online::{WsAuthManager, WsTokenExtractor};
 use async_trait::async_trait;
 use std::sync::Arc;
 
@@ -61,7 +63,7 @@ impl WsTokenExtractor for QueryOnly {
     }
 }
 
-let ws_auth = WsAuthManager::with_extractor(Arc::new(manager), Arc::new(QueryOnly));
+let ws_auth = WsAuthManager::with_extractor(manager.clone(), Arc::new(QueryOnly));
 ```
 
 ## 会话辅助

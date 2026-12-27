@@ -25,7 +25,7 @@ SaTokenConfig::builder()
     .try_build()?;
 ```
 
-You can also inject a custom `PermissionMatcher` via `with_permission_matcher` / `with_role_matcher` on the manager.
+You can also inject a custom `PermissionMatcher` when building, with `.permission_matcher(..)` / `.role_matcher(..)`.
 
 ## has_* vs check_*
 

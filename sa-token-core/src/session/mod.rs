@@ -6,7 +6,14 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub(crate) mod account;
+mod hook;
+mod lifecycle;
 pub mod terminal;
+pub use account::RevokeReason;
+pub use hook::{LifecycleHook, LoginSnapshot};
+pub(crate) use lifecycle::new_refresh_token;
+pub use lifecycle::{IssuedLogin, RenewPolicy, RevokeReport, RevokeTarget, SessionLifecycle};
 pub use terminal::SaTerminalInfo;
 
 /// Session 对象 | Session Object
@@ -91,6 +98,7 @@ impl SaSession {
     /// # 返回 | Returns
     /// - `Some(value)`: 找到值并成功反序列化 | Found value and deserialized successfully
     /// - `None`: 键不存在或反序列化失败 | Key not found or deserialization failed
+    #[must_use]
     pub fn get<T: for<'de> Deserialize<'de>>(&self, key: &str) -> Option<T> {
         self.data
             .get(key)
@@ -124,16 +132,18 @@ impl SaSession {
     /// # 返回 | Returns
     /// - `true`: 键存在 | Key exists
     /// - `false`: 键不存在 | Key doesn't exist
+    #[must_use]
     pub fn has(&self, key: &str) -> bool {
         self.data.contains_key(key)
     }
 
     /// 返回会话数据全部键名 | Return all session data keys
+    #[must_use]
     pub fn keys(&self) -> Vec<String> {
         self.data.keys().cloned().collect()
     }
 
-    /// 新增一个终端：自动分配 index = history_terminal_count + 1，并累加历史计数
+    /// 新增一个终端：自动分配 index = `history_terminal_count` + 1，并累加历史计数
     pub fn add_terminal(&mut self, mut terminal: SaTerminalInfo) {
         self.history_terminal_count += 1;
         terminal.index = self.history_terminal_count;
@@ -154,6 +164,7 @@ impl SaSession {
     }
 
     /// 按 token 获取终端引用
+    #[must_use]
     pub fn get_terminal(&self, token_value: &str) -> Option<&SaTerminalInfo> {
         self.terminal_list
             .iter()
@@ -161,11 +172,13 @@ impl SaSession {
     }
 
     /// 终端列表副本
+    #[must_use]
     pub fn terminal_list_copy(&self) -> Vec<SaTerminalInfo> {
         self.terminal_list.clone()
     }
 
-    /// 按设备类型筛选终端；device_type 传 None 表示不限设备类型
+    /// 按设备类型筛选终端；`device_type` 传 None 表示不限设备类型
+    #[must_use]
     pub fn get_terminal_list_by_device_type(
         &self,
         device_type: Option<&str>,
@@ -182,6 +195,7 @@ impl SaSession {
     }
 
     /// 按设备类型提取 token 列表
+    #[must_use]
     pub fn get_token_value_list_by_device_type(&self, device_type: Option<&str>) -> Vec<String> {
         self.get_terminal_list_by_device_type(device_type)
             .into_iter()
@@ -190,6 +204,7 @@ impl SaSession {
     }
 
     /// 终端数量
+    #[must_use]
     pub fn terminal_count(&self) -> usize {
         self.terminal_list.len()
     }

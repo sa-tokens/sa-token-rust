@@ -23,6 +23,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 /// Storage value encoding format | 存储值编码格式
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ValueKind {
     /// Pure JSON text (no prefix, compatible with existing data) | 纯 JSON 文本（无前缀，兼容存量数据）
     Json,
@@ -36,11 +37,12 @@ pub enum ValueKind {
 ///   编码失败：记录数据模型问题，不要重试
 /// - `DecodeFailed`: malformed payload — log and consider fallback/migration
 ///   解码失败：记录并考虑降级/迁移
-/// - `FormatMismatch`: e.g. JsonSerializer sees binary magic — check config
+/// - `FormatMismatch`: e.g. `JsonSerializer` sees binary magic — check config
 ///   格式不匹配：检查序列化器配置
 /// - `VersionIncompatible`: reserved for schema evolution
 ///   版本不兼容：预留模式演进
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SerializerError {
     /// Encoding failed | 编码失败
     EncodeFailed(String),
@@ -99,7 +101,7 @@ pub trait SaSerializer: Send + Sync {
     /// Encode to bytes (default: UTF-8 of `encode`) | 编码为 bytes（默认委托 `encode`）
     #[inline]
     fn encode_bytes<T: Serialize + ?Sized>(&self, value: &T) -> Result<Vec<u8>, SerializerError> {
-        self.encode(value).map(|s| s.into_bytes())
+        self.encode(value).map(String::into_bytes)
     }
 
     /// Decode from bytes (default: UTF-8 then `decode`) | 从 bytes 解码（默认 UTF-8 再 `decode`）
@@ -131,6 +133,7 @@ pub struct JsonSerializer {
 
 impl JsonSerializer {
     /// Create with custom config (A2-4) | 使用自定义配置创建（A2-4）
+    #[must_use]
     pub fn with_config(config: JsonSerializerConfig) -> Self {
         Self { config }
     }
@@ -185,7 +188,9 @@ impl SaSerializer for JsonSerializer {
 
 #[cfg(feature = "fory")]
 mod fory_impl {
-    use super::*;
+    use super::{
+        BINARY_MAGIC, DeserializeOwned, SaSerializer, Serialize, SerializerError, ValueKind,
+    };
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use fory::Fory;
     use std::sync::OnceLock;
@@ -213,12 +218,13 @@ mod fory_impl {
     /// fory binary serializer (feature `fory`) | fory 二进制序列化器
     #[derive(Debug, Clone, Copy, Default)]
     pub struct ForySerializer {
-        #[allow(dead_code)]
+        #[expect(dead_code, reason = "fory has no compression setting yet")]
         config: ForySerializerConfig,
     }
 
     impl ForySerializer {
         /// Create with custom config | 使用自定义配置创建
+        #[must_use]
         pub fn with_config(config: ForySerializerConfig) -> Self {
             Self { config }
         }
@@ -245,12 +251,11 @@ mod fory_impl {
             let bytes = fory_runtime()
                 .serialize(&json)
                 .map_err(|e| SerializerError::EncodeFailed(e.to_string()))?;
-            Ok(format!("{}{}", super::BINARY_MAGIC, STANDARD.encode(bytes)))
+            Ok(format!("{}{}", BINARY_MAGIC, STANDARD.encode(bytes)))
         }
 
         fn decode<T: DeserializeOwned>(&self, raw: &str) -> Result<T, SerializerError> {
-            if raw.starts_with(BINARY_MAGIC) {
-                let b64 = &raw[super::BINARY_MAGIC.len()..];
+            if let Some(b64) = raw.strip_prefix(BINARY_MAGIC) {
                 let bytes = STANDARD
                     .decode(b64)
                     .map_err(|e| SerializerError::DecodeFailed(e.to_string()))?;
@@ -290,6 +295,7 @@ pub use fory_impl::{ForySerializer, ForySerializerConfig};
 
 /// Shared serializer handle (Clone-friendly enum) | 共享序列化器句柄（Clone 友好枚举）
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum SharedSerializer {
     /// Default JSON | 默认 JSON
     Json(JsonSerializer),
@@ -313,6 +319,7 @@ impl std::fmt::Debug for SharedSerializer {
 impl SharedSerializer {
     /// Serializer name | 序列化器名称
     #[inline]
+    #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
             Self::Json(s) => s.name(),
@@ -323,6 +330,7 @@ impl SharedSerializer {
 
     /// Detect value kind | 探测值格式
     #[inline]
+    #[must_use]
     pub fn kind(&self, raw: &str) -> ValueKind {
         match self {
             Self::Json(s) => s.kind(raw),
@@ -374,8 +382,9 @@ impl SharedSerializer {
         }
     }
 
-    /// Borrow as JsonSerializer if variant matches | 若为 JSON 变体则借用
+    /// Borrow as `JsonSerializer` if variant matches | 若为 JSON 变体则借用
     #[inline]
+    #[must_use]
     pub fn as_json(&self) -> Option<&JsonSerializer> {
         match self {
             Self::Json(s) => Some(s),
@@ -384,13 +393,14 @@ impl SharedSerializer {
         }
     }
 
-    /// Borrow as ForySerializer if variant matches | 若为 fory 变体则借用
+    /// Borrow as `ForySerializer` if variant matches | 若为 fory 变体则借用
     #[cfg(feature = "fory")]
     #[inline]
+    #[must_use]
     pub fn as_fory(&self) -> Option<&ForySerializer> {
         match self {
             Self::Fory(s) => Some(s),
-            _ => None,
+            Self::Json(_) => None,
         }
     }
 }

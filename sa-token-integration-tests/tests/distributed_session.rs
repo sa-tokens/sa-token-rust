@@ -1,14 +1,22 @@
 //! P3: Distributed session integration tests.
 //!
-//! Tests DistributedSessionManager: service registration, session CRUD,
+//! Tests `DistributedSessionManager`: service registration, session CRUD,
 //! attributes, cross-service operations, and error paths.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test helpers fail by panicking"
+)]
 
 mod common;
 
 use chrono::Utc;
-use sa_token_core::{
-    DistributedSession, DistributedSessionManager, InMemoryDistributedStorage, SaTokenError,
-    ServiceCredential,
+use sa_token_core::SaTokenError;
+use sa_token_online::{
+    DistributedSession, DistributedSessionManager, DistributedSessionStorage,
+    InMemoryDistributedStorage, ServiceCredential,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,7 +82,7 @@ async fn test_create_and_get_session() {
         .create_session("user_1".into(), "token_1".into())
         .await
         .expect("create");
-    assert!(!session.session_id.is_empty());
+    assert_ne!(session.session_id, "");
     assert_eq!(session.login_id, "user_1");
     assert_eq!(session.token, "token_1");
 
@@ -254,4 +262,42 @@ async fn test_update_nonexistent_session_is_noop() {
         result.is_ok(),
         "update nonexistent session should be ok (noop)"
     );
+}
+
+/// 写入与按账号查询并发时不得因加锁顺序相反而死锁。
+/// Saving and listing concurrently must not deadlock on opposite lock orders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_save_and_list_do_not_deadlock() {
+    let storage = Arc::new(InMemoryDistributedStorage::new());
+    let work: Vec<_> = (0..8)
+        .map(|worker| {
+            let storage = storage.clone();
+            tokio::spawn(async move {
+                for i in 0..5_000 {
+                    if worker % 2 == 0 {
+                        let session = DistributedSession {
+                            session_id: format!("s{}", i % 8),
+                            login_id: "u1".to_string(),
+                            token: "t".to_string(),
+                            service_id: "svc".to_string(),
+                            create_time: Utc::now(),
+                            last_access: Utc::now(),
+                            attributes: HashMap::new(),
+                        };
+                        storage.save_session(session, None).await.unwrap();
+                    } else {
+                        storage.get_sessions_by_login_id("u1").await.unwrap();
+                    }
+                }
+            })
+        })
+        .collect();
+    let all = async {
+        for handle in work {
+            handle.await.unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), all)
+        .await
+        .expect("deadlock");
 }

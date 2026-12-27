@@ -10,7 +10,7 @@
 
 ```toml
 [dependencies]
-sa-token-plugin-axum = "0.2.0"
+sa-token-plugin-axum = "0.2.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -27,14 +27,14 @@ use sa_token_plugin_axum::*;
 |---------|------|
 | `memory` | 默认，进程内存储 |
 | `redis` | Redis 后端 |
-| `database` | 数据库后端（基本 KV；高级能力见 [存储](/zh/guide/storage.md)） |
+| `database` | 数据库后端（实验性，仅基本 KV，暂不支持登录；高级能力见 [存储](/zh/guide/storage.md)） |
 | `full` | 上述全部 |
 
 根 crate / core 可选 feature：`fory` 启用二进制 `ForySerializer`。默认编码仍是 JSON — 见 [可插拔序列化](/zh/guide/storage.md)。
 
 ```toml
 sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
-# sa-token = { version = "0.2.1", features = ["fory"] }
+# sa-token-rust = { version = "0.2.1", features = ["fory"] }
 ```
 
 ### 选择插件
@@ -43,9 +43,10 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 |-------|------|
 | `sa-token-plugin-axum` | 一体化，默认 `axum-08` + `memory` |
 | `sa-token-plugin-poem` / `warp` / `tide` | 一体化 |
-| `sa-token-plugin-actix-web` | 门面，默认 `v4`；`v5` 仅为占位，生产请用 `v4` |
-| `sa-token-plugin-rocket` / `salvo` / `gotham` / `ntex` | 门面，用 feature 选大版本 |
+| `sa-token-plugin-actix-web` | 默认 `actix-4` + `memory` |
+| `sa-token-plugin-rocket` / `salvo` / `gotham` / `ntex` | 默认 feature 对应当前支持的大版本 |
 | `sa-token-plugin-tonic` | gRPC |
+| `sa-token-oauth2` / `sa-token-sso` / `sa-token-online` | 可选扩展：OAuth2、单点登录、在线用户与 WebSocket |
 
 `SaTokenState` 定义在 `sa-token-plugin-common`，各插件再导出。不要依赖已删除的 `*-core` crate。
 
@@ -57,7 +58,6 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 use std::sync::Arc;
 use axum::{routing::get, Router};
 use sa_token_plugin_axum::*;
-use sa_token_core::router::PathAuthConfig;
 
 #[sa_check_login]
 async fn me() -> SaTokenResult<&'static str> {

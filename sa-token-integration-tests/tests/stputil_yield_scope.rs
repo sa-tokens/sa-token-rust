@@ -1,4 +1,11 @@
-//! `StpUtil::*_current` 在多 worker 下 yield 后仍可用（共享全局 manager / StpUtil）。
+//! `StpUtil::*_current` 在多 worker 下 yield 后仍可用（共享全局 manager / `StpUtil`）。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test helpers fail by panicking"
+)]
 
 mod common;
 
@@ -13,7 +20,7 @@ use axum_08 as axum;
 use common::setup;
 use http::{Request, Response};
 use sa_token_core::StpUtil;
-use sa_token_plugin_actix_web_v4::{SaTokenLayer, SaTokenState as ActixState};
+use sa_token_plugin_actix_web::{SaTokenLayer, SaTokenState as ActixState};
 use sa_token_plugin_axum::{SaTokenLayer as AxumSaLayer, SaTokenState as AxumState};
 use tower::{Layer, Service, ServiceExt};
 use tower_08 as tower;

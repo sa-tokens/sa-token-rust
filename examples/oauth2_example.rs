@@ -1,26 +1,15 @@
-//! OAuth2 授权码模式示例
+//! `OAuth2` 授权码模式示例
 //!
-//! 演示完整的 OAuth2 授权流程
+//! 演示完整的 `OAuth2` 授权流程
 //!
-//! ## 导入方式
-//!
-//! ### 方式1: 独立使用核心库（本示例）
-//! ```ignore
-//! use sa_token_core::{OAuth2Manager, OAuth2Client};
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）
-//! ```toml
-//! [dependencies]
-//! sa-token-plugin-axum = "0.1.3"
-//! ```
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // OAuth2 相关类型已重新导出！
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example oauth2_example --features oauth2
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-use sa_token_core::{OAuth2Client, OAuth2Manager};
+use sa_token_oauth2::{OAuth2Client, OAuth2Manager};
 use sa_token_storage_memory::MemoryStorage;
 use std::sync::Arc;
 
@@ -31,7 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("========================================\n");
 
     let storage = Arc::new(MemoryStorage::new());
-    let oauth2 = OAuth2Manager::new(storage).with_ttl(600, 3600, 2592000);
+    let oauth2 = OAuth2Manager::new(storage).with_ttl(600, 3600, 2_592_000);
 
     println!(">>> 步骤 1: 注册 OAuth2 客户端 | Step 1: Register OAuth2 Client\n");
 
@@ -62,10 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("客户端信息:");
     println!("  Client ID: {}", client.client_id);
-    println!(
-        "  Client Secret (plaintext, in-memory only): {}",
-        plain_secret
-    );
+    println!("  Client Secret (plaintext, in-memory only): {plain_secret}");
     println!("  Redirect URIs: {:?}", client.redirect_uris);
     println!("  Grant Types: {:?}", client.grant_types);
     println!("  Scopes: {:?}\n", client.scope);
@@ -122,7 +108,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  Expires In: {} 秒", access_token.expires_in);
     println!(
         "  Refresh Token: {}",
-        access_token.refresh_token.as_ref().unwrap()
+        access_token
+            .refresh_token
+            .as_ref()
+            .ok_or("no refresh token")?
     );
     println!("  Scope: {:?}\n", access_token.scope);
 
@@ -140,7 +129,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!(">>> 步骤 5: 使用刷新令牌获取新的访问令牌\n");
 
-    let refresh_token = access_token.refresh_token.as_ref().unwrap();
+    let refresh_token = access_token
+        .refresh_token
+        .as_ref()
+        .ok_or("no refresh token")?;
     let new_access_token = oauth2
         .refresh_access_token(refresh_token, &client.client_id, plain_secret)
         .await?;
@@ -151,7 +143,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  Expires In: {} 秒", new_access_token.expires_in);
     println!(
         "  Refresh Token: {}\n",
-        new_access_token.refresh_token.as_ref().unwrap()
+        new_access_token
+            .refresh_token
+            .as_ref()
+            .ok_or("no refresh token")?
     );
 
     println!(">>> 步骤 6: 撤销令牌\n");

@@ -2,7 +2,7 @@
 
 English | [中文](/zh/guide/stp-util.md)
 
-`StpUtil` is the static façade over the process-wide `SaTokenManager`. Web plugins (`SaTokenState` / `SaTokenConfig::try_build`) call `try_init_manager` at startup. Prefer `try_*` APIs so missing init returns `Result` instead of panicking.
+`StpUtil` is a static façade: inside a request it uses the `SaTokenManager` that owns the request, elsewhere the global one. Web plugins (`SaTokenState` / `SaTokenConfig::try_build`) call `try_init_manager` at startup. Prefer `try_*` APIs so missing init returns `Result` instead of panicking.
 
 ## When to use
 
@@ -58,12 +58,12 @@ let token = StpUtil::login("10001").await?;
 let token = StpUtil::login_with_extra("10001", json!({"ip": "10.0.0.1"})).await?;
 
 // Explicit non-default account system
-let token = StpUtil::login_with_type("10001", "admin").await?;
+let token = StpUtil::stp_logic("admin")?.login("10001").await?;
 ```
 
-**Important:** `login` / `login_with_extra` always log into the **default** account system. They do **not** call `resolve_login_type`. For `admin` / `user` / other types, use `login_with_type`, `TokenBuilder`, or a bound [`SaLogic`](./multi-account.md).
+**Important:** `login` / `login_with_extra` always log into the **default** account system. They do **not** call `resolve_login_type`. For `admin` / `user` / other types, use `TokenBuilder` or `StpUtil::stp_logic(login_type)?`, a bound [`SaLogic`](./multi-account.md).
 
-Most **other** short APIs (`kick_out`, `get_session`, `disable`, `has_permission`, …) use the current request `login_type` when present, otherwise `default`. Explicit `*_with_type` variants never guess.
+Most **other** short APIs (`kick_out`, `get_session`, `disable`, `has_permission`, …) use the current request `login_type` when present, otherwise `default`. The `*_with_type` variants are deprecated since 0.3; use the same method of `StpUtil::stp_logic(login_type)?`.
 
 ## TokenBuilder
 
@@ -96,7 +96,7 @@ StpUtil::logout_current().await?;
 StpUtil::logout_by_login_id("10001").await?; // current login_type, else default
 
 StpUtil::kick_out("10001").await?;
-StpUtil::kick_out_with_type("admin", "10001").await?;
+StpUtil::stp_logic("admin")?.kick_out("10001").await?;
 StpUtil::kick_out_by_token(&token).await?;   // kick one session by token value
 ```
 
@@ -125,7 +125,7 @@ StpUtil::disable("10001", 86400).await?;
 StpUtil::disable_level("10001", "comment", 2, 3600).await?;
 
 // Explicit account system
-StpUtil::disable_with_type("admin", "10001", 86400).await?;
+StpUtil::stp_logic("admin")?.disable("10001", 86400).await?;
 
 let level = StpUtil::get_disable_level("10001", "comment").await?;
 StpUtil::check_disable("10001").await?;

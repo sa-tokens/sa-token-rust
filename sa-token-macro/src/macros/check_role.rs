@@ -8,6 +8,7 @@ use syn::{Error, ItemFn, LitStr, parse_macro_input};
 use crate::utils::{expand_checked_fn, resolve_login_id_tokens};
 
 pub(crate) fn sa_check_role_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let role = parse_macro_input!(attr as LitStr);
     let role_value = role.value();
     if role_value.trim().is_empty() {
@@ -21,7 +22,7 @@ pub(crate) fn sa_check_role_impl(attr: TokenStream, item: TokenStream) -> TokenS
         &input,
         quote! {
             #login_id
-            sa_token_core::StpUtil::check_role(&__sa_login_id, #role_value).await?;
+            #core::StpUtil::check_role(&__sa_login_id, #role_value).await?;
         },
     )
 }

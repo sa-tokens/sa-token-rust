@@ -2,16 +2,16 @@
 
 mod common;
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use common::setup;
 use sa_token_core::{SaLogic, StpUtil};
 
-fn stp_util_manager() -> Arc<sa_token_core::SaTokenManager> {
-    static MGR: OnceLock<Arc<sa_token_core::SaTokenManager>> = OnceLock::new();
+fn stp_util_manager() -> sa_token_core::SaTokenManager {
+    static MGR: OnceLock<sa_token_core::SaTokenManager> = OnceLock::new();
     MGR.get_or_init(|| {
         let mgr = setup::fresh_manager();
-        let _init = StpUtil::try_init_manager(mgr.as_ref().clone());
+        let _init = StpUtil::try_init_manager(mgr.clone());
         mgr
     })
     .clone()
@@ -20,8 +20,8 @@ fn stp_util_manager() -> Arc<sa_token_core::SaTokenManager> {
 #[tokio::test]
 async fn test_multi_account_isolation() {
     let mgr = setup::fresh_manager();
-    let admin = SaLogic::new("admin", mgr.as_ref().clone());
-    let user = SaLogic::new("user", mgr.as_ref().clone());
+    let admin = SaLogic::new("admin", mgr.clone());
+    let user = SaLogic::new("user", mgr.clone());
 
     let admin_token = admin.login("10001").await.expect("admin login");
     let user_token = user.login("10001").await.expect("user login");
@@ -79,7 +79,7 @@ async fn test_multi_account_isolation() {
 #[tokio::test]
 async fn test_terminal_end_to_end() {
     let mgr = setup::fresh_manager();
-    let admin = SaLogic::new("admin", mgr.as_ref().clone());
+    let admin = SaLogic::new("admin", mgr.clone());
 
     let pc_token = admin
         .login_with_device("10001", Some("PC".to_string()), None)
@@ -132,7 +132,7 @@ async fn test_terminal_end_to_end() {
 #[tokio::test]
 async fn test_terminal_index_monotonic() {
     let mgr = setup::fresh_manager();
-    let admin = SaLogic::new("admin", mgr.as_ref().clone());
+    let admin = SaLogic::new("admin", mgr.clone());
 
     let t1 = admin.login("10001").await.expect("t1");
     let t2 = admin.login("10001").await.expect("t2");
@@ -178,7 +178,7 @@ async fn test_default_account_backward_compatible() {
 #[tokio::test]
 async fn test_stp_logic_facade_login_isolation() {
     let mgr = stp_util_manager();
-    let shop = SaLogic::new("shop", mgr.as_ref().clone());
+    let shop = SaLogic::new("shop", mgr.clone());
     let via_util = StpUtil::stp_logic("shop").expect("stp_logic");
     assert_eq!(shop.login_type(), "shop");
     assert_eq!(via_util.login_type(), "shop");

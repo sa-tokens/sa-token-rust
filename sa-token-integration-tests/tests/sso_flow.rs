@@ -3,7 +3,7 @@
 mod common;
 
 use common::setup;
-use sa_token_core::sso::{SsoConfig, SsoManager, SsoServer};
+use sa_token_sso::{SsoConfig, SsoManager, SsoServer};
 
 #[tokio::test]
 async fn test_create_and_validate_ticket() {
@@ -56,7 +56,7 @@ async fn test_cross_origin_login_blocked_when_whitelist_enabled() {
         .login("user_x".into(), "https://app.example".into())
         .await
         .expect("allowed origin login");
-    assert!(!ok.ticket_id.is_empty());
+    assert_ne!(ok.ticket_id, "");
 }
 
 #[tokio::test]

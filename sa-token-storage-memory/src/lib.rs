@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sa_token_adapter::storage::{SaStorage, ScanPage, StorageError, StorageResult};
+use sa_token_adapter::storage::{
+    Capabilities, Expiry, SaStorage, ScanPage, StorageError, StorageResult,
+};
 use tokio::sync::RwLock;
 
 /// 分片数：2 的幂，用位与代替取模。同一 key 的标量与 list 必须落在同一分片。
@@ -24,16 +26,25 @@ struct StorageItem {
 }
 
 impl StorageItem {
-    fn new(value: String, ttl: Option<Duration>) -> Self {
-        let expire_at = ttl
-            .and_then(|d| chrono::Duration::from_std(d).ok())
-            .map(|d| Utc::now() + d);
-        Self { value, expire_at }
-    }
-
     fn is_expired(&self) -> bool {
-        self.expire_at.is_some_and(|t| Utc::now() > t)
+        self.expire_at.is_some_and(|t| Utc::now() >= t)
     }
+}
+
+/// 由 `Expiry` 计算到期时刻；`current` 是现有键的到期时刻
+/// Resolve an `Expiry` to a deadline; `current` is the deadline of the existing key
+fn deadline(expiry: Expiry, current: Option<DateTime<Utc>>) -> Option<DateTime<Utc>> {
+    match expiry {
+        Expiry::Keep => current,
+        Expiry::Never => None,
+        Expiry::In(ttl) => after(ttl),
+    }
+}
+
+/// 超出可表示范围的时长视为永久 | A duration beyond the representable range is permanent
+fn after(ttl: Duration) -> Option<DateTime<Utc>> {
+    let delta = chrono::Duration::from_std(ttl.max(Duration::from_millis(1))).ok()?;
+    Utc::now().checked_add_signed(delta)
 }
 
 /// 集合键项
@@ -44,14 +55,22 @@ struct ListItem {
 }
 
 impl ListItem {
-    fn touch_ttl(&mut self, ttl: Option<Duration>) {
-        if let Some(d) = ttl.and_then(|d| chrono::Duration::from_std(d).ok()) {
-            self.expire_at = Some(Utc::now() + d);
+    /// 只延长、不缩短：同一账号的短寿命 token 不能让索引早于长寿命 token 过期。
+    /// 已有成员且无过期时间的列表保持永久。
+    ///
+    /// Extend-only: a short-lived push must never make the list expire before
+    /// members that live longer. A populated list without expiry stays permanent.
+    fn touch_ttl(&mut self, ttl: Option<Duration>, fresh: bool) {
+        let target = ttl.and_then(after);
+        if fresh {
+            self.expire_at = target;
+        } else if let (Some(current), Some(target)) = (self.expire_at, target) {
+            self.expire_at = Some(current.max(target));
         }
     }
 
     fn is_expired(&self) -> bool {
-        self.expire_at.is_some_and(|t| Utc::now() > t)
+        self.expire_at.is_some_and(|t| Utc::now() >= t)
     }
 }
 
@@ -61,6 +80,25 @@ impl ListItem {
 struct MemoryState {
     scalars: HashMap<String, StorageItem>,
     lists: HashMap<String, ListItem>,
+}
+
+impl MemoryState {
+    /// 未过期的标量；顺便移除过期的 | The live scalar, dropping an expired one
+    fn live(&mut self, key: &str) -> Option<&mut StorageItem> {
+        if self.scalars.get(key).is_some_and(StorageItem::is_expired) {
+            self.scalars.remove(key);
+        }
+        self.scalars.get_mut(key)
+    }
+
+    fn put(&mut self, key: &str, value: &str, expiry: Expiry) {
+        let current = self.live(key).and_then(|item| item.expire_at);
+        let item = StorageItem {
+            value: value.to_string(),
+            expire_at: deadline(expiry, current),
+        };
+        self.scalars.insert(key.to_string(), item);
+    }
 }
 
 /// 将 glob 风格 pattern 转为锚定正则（转义元字符，`*` → `.*`）
@@ -86,12 +124,16 @@ fn glob_to_regex(pattern: &str) -> Result<regex::Regex, StorageError> {
 
 /// 内部可控 key 用 FNV-1a；不引入 ahash。
 /// FNV-1a for library-controlled keys; no ahash dependency.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "only the low bits select a shard"
+)]
 #[inline]
 fn shard_index(key: &str) -> usize {
-    let mut hash = 0xcbf29ce484222325u64;
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in key.as_bytes() {
         hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x100000001b3);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     (hash as usize) & SHARD_MASK
 }
@@ -105,6 +147,7 @@ pub struct MemoryStorage {
 
 impl MemoryStorage {
     /// Create an empty memory store | 创建空的内存存储
+    #[must_use]
     pub fn new() -> Self {
         let shards: Vec<_> = (0..SHARD_COUNT)
             .map(|_| RwLock::new(MemoryState::default()))
@@ -144,130 +187,72 @@ impl Default for MemoryStorage {
 #[async_trait]
 impl SaStorage for MemoryStorage {
     async fn get(&self, key: &str) -> StorageResult<Option<String>> {
+        // 过期项留给写操作和 `cleanup_expired` 清理，读操作只取读锁。
+        // Expired items are left to writers and `cleanup_expired`; reads only share the lock.
         let s = self.shard(key).read().await;
-        match s.scalars.get(key) {
-            Some(item) if !item.is_expired() => Ok(Some(item.value.clone())),
-            Some(_) => {
-                drop(s);
-                self.delete(key).await?;
-                Ok(None)
+        Ok(s.scalars
+            .get(key)
+            .filter(|item| !item.is_expired())
+            .map(|item| item.value.clone()))
+    }
+
+    async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()> {
+        self.shard(key).write().await.put(key, value, expiry);
+        Ok(())
+    }
+
+    async fn delete(&self, key: &str) -> StorageResult<bool> {
+        Ok(self.take(key).await?.is_some())
+    }
+
+    async fn take(&self, key: &str) -> StorageResult<Option<String>> {
+        let removed = self.shard(key).write().await.scalars.remove(key);
+        Ok(removed
+            .filter(|item| !item.is_expired())
+            .map(|item| item.value))
+    }
+
+    async fn swap(
+        &self,
+        key: &str,
+        expected: Option<&str>,
+        new: Option<&str>,
+        expiry: Expiry,
+    ) -> StorageResult<bool> {
+        let mut s = self.shard(key).write().await;
+        if s.live(key).map(|item| item.value.as_str()) != expected {
+            return Ok(false);
+        }
+        match new {
+            Some(value) => s.put(key, value, expiry),
+            None => {
+                s.scalars.remove(key);
             }
-            None => Ok(None),
         }
+        Ok(true)
     }
 
-    async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> StorageResult<()> {
+    async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool> {
         let mut s = self.shard(key).write().await;
-        s.scalars
-            .insert(key.to_string(), StorageItem::new(value.to_string(), ttl));
-        Ok(())
-    }
-
-    async fn delete(&self, key: &str) -> StorageResult<()> {
-        let mut s = self.shard(key).write().await;
-        s.scalars.remove(key);
-        s.lists.remove(key);
-        Ok(())
-    }
-
-    async fn exists(&self, key: &str) -> StorageResult<bool> {
-        let s = self.shard(key).read().await;
-        if let Some(item) = s.scalars.get(key) {
-            return Ok(!item.is_expired());
-        }
-        if let Some(list) = s.lists.get(key) {
-            return Ok(!list.is_expired() && !list.members.is_empty());
-        }
-        Ok(false)
-    }
-
-    async fn expire(&self, key: &str, ttl: Duration) -> StorageResult<()> {
-        let mut s = self.shard(key).write().await;
-        let Some(delta) = chrono::Duration::from_std(ttl).ok() else {
-            return Ok(());
+        let Some(item) = s.live(key) else {
+            return Ok(false);
         };
-        let exp = Utc::now() + delta;
-        if let Some(item) = s.scalars.get_mut(key) {
-            item.expire_at = Some(exp);
-        }
-        if let Some(list) = s.lists.get_mut(key) {
-            list.expire_at = Some(exp);
-        }
-        Ok(())
+        item.expire_at = deadline(expiry, item.expire_at);
+        Ok(true)
     }
 
     async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>> {
         let s = self.shard(key).read().await;
-        let expire_at = s
-            .scalars
+        // 已过期时差值为负，`to_std` 返回 Err，即 `None`
+        // A past deadline gives a negative difference, for which `to_std` fails: `None`
+        Ok(s.scalars
             .get(key)
-            .and_then(|i| i.expire_at)
-            .or_else(|| s.lists.get(key).and_then(|l| l.expire_at));
-        match expire_at {
-            Some(exp) if exp > Utc::now() => Ok(Some(
-                (exp - Utc::now())
-                    .to_std()
-                    .map_err(|e| StorageError::InternalError(e.to_string()))?,
-            )),
-            Some(_) => Ok(Some(Duration::ZERO)),
-            None => Ok(None),
-        }
+            .and_then(|item| item.expire_at)
+            .and_then(|at| (at - Utc::now()).to_std().ok()))
     }
 
-    /// 批量读：按 key 分片取，不跨分片持锁。
-    /// Batched get: lock per key's shard; never hold multiple shard locks.
-    async fn mget(&self, keys: &[&str]) -> StorageResult<Vec<Option<String>>> {
-        let mut results = Vec::with_capacity(keys.len());
-        for &key in keys {
-            results.push(self.get(key).await?);
-        }
-        Ok(results)
-    }
-
-    async fn mset(&self, items: &[(&str, &str)], ttl: Option<Duration>) -> StorageResult<()> {
-        for (key, value) in items {
-            self.set(key, value, ttl).await?;
-        }
-        Ok(())
-    }
-
-    async fn mdel(&self, keys: &[&str]) -> StorageResult<()> {
-        for key in keys {
-            self.delete(key).await?;
-        }
-        Ok(())
-    }
-
-    async fn incr(&self, key: &str) -> StorageResult<i64> {
-        let mut s = self.shard(key).write().await;
-        let current = s
-            .scalars
-            .get(key)
-            .filter(|item| !item.is_expired())
-            .and_then(|item| item.value.parse::<i64>().ok())
-            .unwrap_or(0);
-        let new_value = current + 1;
-        s.scalars.insert(
-            key.to_string(),
-            StorageItem::new(new_value.to_string(), None),
-        );
-        Ok(new_value)
-    }
-
-    async fn decr(&self, key: &str) -> StorageResult<i64> {
-        let mut s = self.shard(key).write().await;
-        let current = s
-            .scalars
-            .get(key)
-            .filter(|item| !item.is_expired())
-            .and_then(|item| item.value.parse::<i64>().ok())
-            .unwrap_or(0);
-        let new_value = current - 1;
-        s.scalars.insert(
-            key.to_string(),
-            StorageItem::new(new_value.to_string(), None),
-        );
-        Ok(new_value)
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::LIST | Capabilities::SCAN
     }
 
     async fn clear(&self) -> StorageResult<()> {
@@ -277,68 +262,6 @@ impl SaStorage for MemoryStorage {
             s.lists.clear();
         }
         Ok(())
-    }
-
-    async fn set_if_absent(
-        &self,
-        key: &str,
-        value: &str,
-        ttl: Option<Duration>,
-    ) -> StorageResult<bool> {
-        let mut s = self.shard(key).write().await;
-        if let Some(existing) = s.scalars.get(key) {
-            if !existing.is_expired() {
-                return Ok(false);
-            }
-            s.scalars.remove(key);
-        }
-        s.scalars
-            .insert(key.to_string(), StorageItem::new(value.to_string(), ttl));
-        Ok(true)
-    }
-
-    async fn get_del(&self, key: &str) -> StorageResult<Option<String>> {
-        let mut s = self.shard(key).write().await;
-        match s.scalars.remove(key) {
-            Some(item) if !item.is_expired() => Ok(Some(item.value)),
-            _ => Ok(None),
-        }
-    }
-
-    async fn compare_and_swap(
-        &self,
-        key: &str,
-        expected: Option<&str>,
-        new_value: &str,
-        ttl: Option<Duration>,
-    ) -> StorageResult<bool> {
-        let mut s = self.shard(key).write().await;
-        let current = s
-            .scalars
-            .get(key)
-            .filter(|i| !i.is_expired())
-            .map(|i| i.value.as_str());
-        if current != expected {
-            return Ok(false);
-        }
-        s.scalars.insert(
-            key.to_string(),
-            StorageItem::new(new_value.to_string(), ttl),
-        );
-        Ok(true)
-    }
-
-    async fn compare_and_delete(&self, key: &str, expected: &str) -> StorageResult<bool> {
-        let mut s = self.shard(key).write().await;
-        let ok = s
-            .scalars
-            .get(key)
-            .filter(|i| !i.is_expired())
-            .is_some_and(|i| i.value == expected);
-        if ok {
-            s.scalars.remove(key);
-        }
-        Ok(ok)
     }
 
     async fn list_push(
@@ -354,12 +277,13 @@ impl SaStorage for MemoryStorage {
             entry.members.clear();
             entry.expire_at = None;
         }
+        let fresh = entry.members.is_empty();
         if unique && entry.members.iter().any(|m| m == member) {
-            entry.touch_ttl(ttl);
+            entry.touch_ttl(ttl, fresh);
             return Ok(entry.members.len());
         }
         entry.members.push(member.to_string());
-        entry.touch_ttl(ttl);
+        entry.touch_ttl(ttl, fresh);
         Ok(entry.members.len())
     }
 
@@ -369,12 +293,16 @@ impl SaStorage for MemoryStorage {
             return Ok(false);
         };
         if entry.is_expired() {
-            entry.members.clear();
+            s.lists.remove(key);
             return Ok(false);
         }
         let before = entry.members.len();
         entry.members.retain(|m| m != member);
-        Ok(entry.members.len() < before)
+        let after = entry.members.len();
+        if after == 0 {
+            s.lists.remove(key);
+        }
+        Ok(after < before)
     }
 
     async fn list_range(
@@ -405,8 +333,7 @@ impl SaStorage for MemoryStorage {
         Ok(s.lists
             .get(key)
             .filter(|l| !l.is_expired())
-            .map(|l| l.members.len())
-            .unwrap_or(0))
+            .map_or(0, |l| l.members.len()))
     }
 
     async fn scan(&self, pattern: &str, cursor: u64, limit: usize) -> StorageResult<ScanPage> {
@@ -416,7 +343,7 @@ impl SaStorage for MemoryStorage {
         let mut keys: Vec<String> = Vec::new();
         for shard in self.shards.iter() {
             let s = shard.read().await;
-            for (k, v) in s.scalars.iter() {
+            for (k, v) in &s.scalars {
                 if !v.is_expired() {
                     keys.push(k.clone());
                 }
@@ -425,7 +352,7 @@ impl SaStorage for MemoryStorage {
         keys.sort();
         keys.dedup();
         keys.retain(|k| re.is_match(k));
-        let start = cursor as usize;
+        let start = usize::try_from(cursor).unwrap_or(usize::MAX);
         if start >= keys.len() {
             return Ok(ScanPage {
                 keys: Vec::new(),
@@ -445,78 +372,15 @@ impl SaStorage for MemoryStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sa_token_adapter::CountingStorage;
+    use sa_token_storage_testkit::CountingStorage;
     use std::sync::Arc;
-
-    #[tokio::test]
-    async fn test_set_if_absent_and_get_del() {
-        let storage = MemoryStorage::new();
-        assert!(storage.set_if_absent("n1", "v", None).await.unwrap());
-        assert!(!storage.set_if_absent("n1", "v2", None).await.unwrap());
-        assert_eq!(storage.get_del("n1").await.unwrap(), Some("v".into()));
-        assert_eq!(storage.get_del("n1").await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn test_concurrent_nonce_get_del() {
-        let storage = Arc::new(MemoryStorage::new());
-        storage.set_if_absent("nonce:x", "1", None).await.unwrap();
-        let mut got = 0usize;
-        for _ in 0..100 {
-            if storage.get_del("nonce:x").await.unwrap().is_some() {
-                got += 1;
-            }
-        }
-        assert_eq!(got, 1);
-    }
-
-    #[tokio::test]
-    async fn test_compare_and_swap_and_delete() {
-        let storage = MemoryStorage::new();
-        storage.set("k", "old", None).await.unwrap();
-        assert!(
-            !storage
-                .compare_and_swap("k", Some("wrong"), "new", None)
-                .await
-                .unwrap()
-        );
-        assert_eq!(storage.get("k").await.unwrap(), Some("old".into()));
-        assert!(
-            storage
-                .compare_and_swap("k", Some("old"), "new", None)
-                .await
-                .unwrap()
-        );
-        assert_eq!(storage.get("k").await.unwrap(), Some("new".into()));
-        assert!(!storage.compare_and_delete("k", "wrong").await.unwrap());
-        assert!(storage.compare_and_delete("k", "new").await.unwrap());
-        assert!(!storage.exists("k").await.unwrap());
-    }
-
-    #[tokio::test]
-    async fn test_concurrent_list_push() {
-        let storage = Arc::new(MemoryStorage::new());
-        let mut handles = Vec::new();
-        for i in 0..50 {
-            let s = Arc::clone(&storage);
-            handles.push(tokio::spawn(async move {
-                s.list_push("idx", &format!("t{i}"), false, None)
-                    .await
-                    .unwrap();
-            }));
-        }
-        for h in handles {
-            h.await.unwrap();
-        }
-        assert_eq!(storage.list_len("idx").await.unwrap(), 50);
-    }
 
     #[tokio::test]
     async fn test_scan_pagination_complete() {
         let storage = MemoryStorage::new();
         for i in 0..1000 {
             storage
-                .set(&format!("sa:token:{i:04}"), "v", None)
+                .set(&format!("sa:token:{i:04}"), "v", Expiry::Never)
                 .await
                 .unwrap();
         }
@@ -536,27 +400,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_list_push_len_and_scan_anchor() {
-        let storage = MemoryStorage::new();
-        for i in 0..50 {
-            storage
-                .list_push("idx", &format!("t{i}"), false, None)
-                .await
-                .unwrap();
-        }
-        assert_eq!(storage.list_len("idx").await.unwrap(), 50);
-        storage.set("x-sa:token:y", "bad", None).await.unwrap();
-        storage.set("sa:token:a", "ok", None).await.unwrap();
-        let page = storage.scan("sa:token:*", 0, 100).await.unwrap();
-        assert_eq!(page.keys, vec!["sa:token:a".to_string()]);
-    }
-
-    #[tokio::test]
     async fn test_counting_storage_decorator() {
         let inner = Arc::new(MemoryStorage::new()) as Arc<dyn SaStorage>;
         let counting = CountingStorage::new(Arc::clone(&inner));
 
-        counting.set("k", "v", None).await.unwrap();
+        counting.set("k", "v", Expiry::Never).await.unwrap();
         assert_eq!(counting.get("k").await.unwrap(), Some("v".into()));
         assert_eq!(counting.get_count(), 1);
         assert_eq!(counting.set_count(), 1);

@@ -117,8 +117,8 @@ pub fn sa_check_roles_or(attr: TokenStream, item: TokenStream) -> TokenStream {
     sa_check_roles_or_impl(attr, item)
 }
 
-/// Do not insert StpUtil checks (does not skip middleware).
-/// 不插入 StpUtil 检查（不跳过中间件）。
+/// Do not insert `StpUtil` checks (does not skip middleware).
+/// 不插入 `StpUtil` 检查（不跳过中间件）。
 #[proc_macro_attribute]
 pub fn sa_ignore(attr: TokenStream, item: TokenStream) -> TokenStream {
     sa_ignore_impl(attr, item)

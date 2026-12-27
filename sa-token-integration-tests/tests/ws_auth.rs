@@ -1,22 +1,23 @@
 //! P3: WebSocket authentication integration tests.
 //!
-//! Tests WsAuthManager: authenticate with token from header/query,
-//! verify_token, refresh_ws_session, and error paths.
+//! Tests `WsAuthManager`: authenticate with token from header/query,
+//! `verify_token`, `refresh_ws_session`, and error paths.
 
 mod common;
 
-use sa_token_core::{SaTokenConfig, SaTokenError, SaTokenManager, WsAuthManager};
+use sa_token_core::{SaTokenConfig, SaTokenError, SaTokenManager};
+use sa_token_online::WsAuthManager;
 use sa_token_storage_memory::MemoryStorage;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-fn ws_manager() -> Arc<SaTokenManager> {
+fn ws_manager() -> SaTokenManager {
     let storage = Arc::new(MemoryStorage::new());
     let config = SaTokenConfig::builder()
         .token_name("sa-token")
         .timeout(3600)
         .build_config();
-    Arc::new(SaTokenManager::new(storage, config))
+    SaTokenManager::new(storage, config)
 }
 
 // ── Success cases ──────────────────────────────────────────────────────────
@@ -40,7 +41,7 @@ async fn test_authenticate_with_token_in_header() {
         .expect("authenticate");
     assert_eq!(auth.login_id, "ws_user");
     assert!(auth.session_id.starts_with("ws:ws_user:"));
-    assert!(!auth.token.is_empty());
+    assert_ne!(auth.token, "");
 }
 
 #[tokio::test]
@@ -121,7 +122,7 @@ async fn test_authenticate_with_expired_token() {
         .timeout(1)
         .token_name("sa-token")
         .build_config();
-    let mgr = Arc::new(SaTokenManager::new(storage, config));
+    let mgr = SaTokenManager::new(storage, config);
     let token = mgr.login("ws_exp").await.expect("login");
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
 

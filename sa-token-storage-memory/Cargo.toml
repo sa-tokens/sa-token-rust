@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -18,6 +17,10 @@ tokio = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 regex = { workspace = true }
+
+[dev-dependencies]
+# 只写 path：发布时会被去掉，避免与 testkit 的发布顺序耦合
+sa-token-storage-testkit = { path = "../sa-token-storage-testkit" }
 
 [package.metadata.docs.rs]
 all-features = true

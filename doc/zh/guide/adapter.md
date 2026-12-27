@@ -26,6 +26,13 @@ pub trait SaRequest {
     fn get_path(&self) -> String;
     fn get_method(&self) -> String;
 
+    // 借用式读取，默认调用上面的 get_*；覆盖它们可以避免分配
+    // Borrowing accessors; they call get_* by default, override them to avoid allocating
+    fn header(&self, name: &str) -> Option<Cow<'_, str>> { self.get_header(name).map(Cow::Owned) }
+    fn cookie(&self, name: &str) -> Option<Cow<'_, str>> { self.get_cookie(name).map(Cow::Owned) }
+    fn query(&self, name: &str) -> Option<Cow<'_, str>> { self.get_param(name).map(Cow::Owned) }
+    fn path(&self) -> Cow<'_, str> { Cow::Owned(self.get_path()) }
+
     // 默认实现可按需覆盖
     fn get_headers(&self) -> HashMap<String, String> { HashMap::new() }
     fn get_cookies(&self) -> HashMap<String, String> { HashMap::new() }
@@ -37,7 +44,7 @@ pub trait SaRequest {
 }
 ```
 
-`token_io::read_token` 只依赖 `get_header` / `get_cookie` / `get_param`（以及配置里的 `is_read_*`），中间件路径**不会**消费 HTTP body。
+`token_io::read_token` 只依赖 `header` / `cookie` / `query`（以及配置里的 `is_read_*`），中间件路径**不会**消费 HTTP body。
 
 ---
 
@@ -98,24 +105,6 @@ delete_token_cookie(&mut res, manager.config());
 ## SaSerializer（存储编码）
 
 `sa-token-adapter` 还定义可插拔存储编解码（`SaSerializer`、`SharedSerializer`、`JsonSerializer`、可选 `ForySerializer`）。应用通过 `SaTokenConfigBuilder::serializer` 注入 — 见 [存储](./storage.md)。普通业务不必自行实现该 trait。
-
----
-
-## SaTokenPlugin
-
-应用启动/关闭时的一次性钩子（替代已删除的 `FrameworkAdapter`）：
-
-```rust
-#[async_trait]
-pub trait SaTokenPlugin: Send + Sync {
-    fn name(&self) -> &str;
-
-    async fn on_init(&self) -> Result<(), String> { Ok(()) }
-    async fn on_shutdown(&self) -> Result<(), String> { Ok(()) }
-}
-```
-
-普通业务无需实现；插件作者可在 Manager 就绪后做注册，在进程退出前做清理。
 
 ---
 

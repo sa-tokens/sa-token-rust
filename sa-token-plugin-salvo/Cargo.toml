@@ -6,25 +6,38 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Salvo framework integration for sa-token-rust (facade over versioned bindings)"
 
 [dependencies]
-sa-token-plugin-salvo-v079 = { version = "0.2.1", path = "../sa-token-plugin-salvo-v079", optional = true }
+sa-token-core = { workspace = true }
+sa-token-adapter = { workspace = true }
+sa-token-plugin-common = { workspace = true }
+
+salvo = { version = "0.79", optional = true }
+http = { workspace = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+sa-token-storage-memory = { workspace = true }
+tokio = { workspace = true }
 
 [features]
-default = ["v079", "memory"]
-v079 = ["dep:sa-token-plugin-salvo-v079"]
-memory = ["sa-token-plugin-salvo-v079?/memory"]
-redis = ["sa-token-plugin-salvo-v079?/redis"]
-database = ["sa-token-plugin-salvo-v079?/database"]
+default = ["salvo-079", "memory"]
+salvo-079 = ["dep:salvo"]
+# 旧特性名 | Former feature name
+v079 = ["salvo-079"]
+memory = ["sa-token-plugin-common/memory"]
+redis = ["sa-token-plugin-common/redis"]
+database = ["sa-token-plugin-common/database"]
 full = ["memory", "redis", "database"]
 
 [package.metadata.docs.rs]
-features = ["v4", "v5", "memory", "redis", "database"]
+all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]

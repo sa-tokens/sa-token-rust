@@ -17,7 +17,7 @@ With `TokenStyle::Jwt` you **must** set a non-empty `jwt_secret_key`, or `try_bu
 `jwt_fallback_on_error` defaults to **`false`**: JWT generation errors surface immediately instead of silently falling back to a UUID. Enable only if you explicitly accept that degradation.
 
 ```rust
-use sa_token_core::{SaTokenConfig, TokenStyle};
+use sa_token_core::{SaTokenConfig, config::TokenStyle};
 use sa_token_storage_memory::MemoryStorage;
 use std::sync::Arc;
 

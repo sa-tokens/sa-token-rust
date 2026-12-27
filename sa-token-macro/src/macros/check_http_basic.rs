@@ -55,6 +55,7 @@ impl Parse for BasicAttr {
 }
 
 pub(crate) fn sa_check_http_basic_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let basic = if attr.is_empty() {
         BasicAttr {
             account: String::new(),
@@ -69,7 +70,7 @@ pub(crate) fn sa_check_http_basic_impl(attr: TokenStream, item: TokenStream) -> 
     expand_checked_fn(
         &input,
         quote! {
-            sa_token_core::http_basic::check(#realm, #account)?;
+            #core::StpUtil::check_http_basic(#realm, #account)?;
         },
     )
 }

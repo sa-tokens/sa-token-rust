@@ -1,17 +1,17 @@
-//! 仓储层：按数据域划分的存储读写封装。
+//! 仓储层：每个仓储负责一类记录的读写，彼此不调用。
+//! 登录态相关的写方法仅 crate 内可见，只能经由
+//! [`SessionLifecycle`](crate::session::SessionLifecycle) 修改。
 //!
-//! 三个仓储各自负责一个数据域，互不直接调用（跨域协作由 service 层编排）：
-//! - [`TokenRepo`]   token 体、双向映射、多设备索引、续签
-//! - [`SessionRepo`] Account-Session、Token-Session、终端列表
-//! - [`GrantRepo`]   权限 / 角色列表
-//!
-//! Repository layer: one repository per data domain. Repositories never call
-//! each other; cross-domain orchestration belongs to the service layer.
+//! Repository layer: each repository reads and writes one kind of record and never calls
+//! another. Writes of login state are crate-private and go through
+//! [`SessionLifecycle`](crate::session::SessionLifecycle) only.
 
+pub(crate) mod account_repo;
 pub mod grant_repo;
+pub(crate) mod refresh_repo;
 pub mod session_repo;
 pub mod token_repo;
 
 pub use grant_repo::GrantRepo;
 pub use session_repo::SessionRepo;
-pub use token_repo::{TokenIdMapping, TokenRepo};
+pub use token_repo::TokenRepo;

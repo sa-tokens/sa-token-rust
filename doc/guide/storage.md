@@ -2,7 +2,7 @@
 
 [中文](/zh/guide/storage.md) | English
 
-Tokens, sessions, and permission caches all land on `SaStorage`. Version 0.2 ships Memory, Redis, and Database (PostgreSQL) backends. Application code should go through `SaTokenDao`, not hold raw storage in services.
+Tokens, sessions, and permission caches all land on `SaStorage`. Memory and Redis are maintained officially; other databases can be plugged in (see the end of this page). Application code should go through `SaTokenDao`, not hold raw storage in services.
 
 ## Plugin features
 
@@ -12,13 +12,13 @@ Enable the matching feature on a framework plugin (for example `sa-token-plugin-
 |---------|-------|-------|
 | `memory` (default) | `sa-token-storage-memory` | In-process |
 | `redis` | `sa-token-storage-redis` | Redis |
-| `database` | `sa-token-storage-database` | Relational KV (default `postgres`) |
+| `database` | `sa-token-storage-database` | Experimental; cannot keep logins |
 | `full` | all of the above | Enable together |
 
 ```toml
 sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 # or depend on the storage crate directly
-# sa-token-storage-redis = "0.2.0"
+# sa-token-storage-redis = "0.2.1"
 ```
 
 ## Inject into the builder
@@ -85,7 +85,7 @@ Enable the feature on the crate you depend on:
 
 ```toml
 # root meta-crate
-sa-token = { version = "0.2.1", features = ["fory"] }
+sa-token-rust = { version = "0.2.1", features = ["fory"] }
 
 # or core / adapter directly
 sa-token-core = { version = "0.2.1", features = ["fory"] }
@@ -178,18 +178,22 @@ let state = SaTokenState::builder()
 
 You can also use `RedisStorage::builder().host(...).port(...).pool_size(10).key_prefix(...).build().await?`.
 
-`pool_size` creates that many independent `ConnectionManager`s and round-robins commands (with up to 3 attempts and 10ms backoff). `RedisStorage::new` defaults to `pool_size = 10`. Use `new_with_pool(url, prefix, n)` when you need an explicit size. `pool_len()` reports the live pool size.
+`pool_size` creates that many independent `ConnectionManager`s and round-robins commands (after a connection error, only operations that are safe to repeat are retried). `RedisStorage::new` defaults to `pool_size = 10`. Use `new_with_pool(url, prefix, n)` when you need an explicit size. `pool_len()` reports the live pool size.
 
 URL examples: `redis://localhost:6379/0`, `redis://:mypass@localhost:6379/0`.
 
 ---
 
-## DatabaseStorage
+## DatabaseStorage (experimental)
+
+::: warning
+This backend only offers basic reads and writes: **login does not work on it**, and it will not be extended. Use Redis in production; for another database see "Using another database" below.
+:::
 
 sqlx-based PostgreSQL KV storage. The crate’s default feature is `postgres`:
 
 ```toml
-sa-token-storage-database = "0.2.0"
+sa-token-storage-database = "0.2.1"
 # equivalent to features = ["postgres"]
 ```
 
@@ -205,7 +209,7 @@ let state = SaTokenState::builder()
     .build();
 ```
 
-`new` connects and runs the embedded DDL (idempotent). Basic KV (`get` / `set` / `delete`, …) is supported; `get_del`, CAS, `list_*`, and `scan` return `StorageError::Unsupported`. Use Memory or Redis when you need full atomic/list capabilities.
+`new` connects and runs the embedded DDL (idempotent). Basic KV (`get` / `set` / `delete`, …) is supported; `take`, `swap`, `list_*` and `scan` return `StorageError::Unsupported`, and `try_build()` rejects this backend. Use Memory or Redis when you need full atomic/list capabilities.
 
 ---
 
@@ -214,10 +218,54 @@ let state = SaTokenState::builder()
 | Capability | Memory | Redis | Database |
 |------------|--------|-------|----------|
 | KV get/set/delete | yes | yes | yes |
-| `get_del` / CAS / `set_if_absent` | yes | yes | unsupported |
+| `take` / `swap` | yes | yes | unsupported |
 | `list_*` / `scan` | yes | yes | unsupported |
 
-Custom backends: implement `SaStorage` from `sa-token-adapter` and inject with `Arc` the same way.
+## Using another database
+
+Only Memory and Redis are maintained officially. For any other database, implement `sa_token_adapter::SaStorage` in your own project and pass it to the builder in an `Arc`. Seven methods are required:
+
+```rust
+#[async_trait]
+impl SaStorage for MyStorage {
+    async fn get(&self, key: &str) -> StorageResult<Option<String>>;
+    async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()>;
+    async fn delete(&self, key: &str) -> StorageResult<bool>;
+    async fn take(&self, key: &str) -> StorageResult<Option<String>>;
+    async fn swap(&self, key: &str, expected: Option<&str>, new: Option<&str>, expiry: Expiry)
+        -> StorageResult<bool>;
+    async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool>;
+    async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>>;
+
+}
+```
+
+What matters:
+
+- **`swap` and `take` must be atomic**; login, kick-out and replay protection rely on them. In `swap`, `None` means "absent", so one method covers create-if-absent, compare-and-replace and compare-and-delete. Use one conditional statement and check the affected row count instead of reading first and writing later.
+- **Do not retry `swap` or `take` inside the backend.** When a reply is lost, return the error; the framework reads the key back to find out whether it applied.
+- **Put the expiry check in the statement's condition.** Expired rows are absent, and `expire` must not revive them.
+- `Expiry::Keep` preserves the current expiry, `Never` is permanent, and `In(duration)` has millisecond precision.
+- **Tell a missing key from an empty string**, and compare keys and values byte by byte (MySQL's default collations ignore case).
+- Without native TTLs, delete expired rows periodically.
+- These seven methods are all that logins, refreshes, kick-outs and bans need. Lists and scans are optional: declare them with `capabilities()` once implemented. Only the online list shared between instances needs `Capabilities::LIST`.
+
+[`examples/sqlite-storage`](https://github.com/sa-tokens/sa-token-rust/tree/main/examples/sqlite-storage) is a complete SQL example to adapt to other databases.
+
+Verify it with the official conformance suite; a backend that passes is ready to use:
+
+```toml
+[dev-dependencies]
+sa-token-storage-testkit = "0.2.1"
+```
+
+```rust
+// tests/conformance.rs
+sa_token_storage_testkit::storage_conformance_tests!(
+    || async { MyStorage::connect(&std::env::var("MY_DB_URL").unwrap()).await.unwrap() },
+    #[ignore = "requires MY_DB_URL"]
+);
+```
 
 ## Related
 

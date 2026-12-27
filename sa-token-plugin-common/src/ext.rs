@@ -1,24 +1,22 @@
-// Author: 金书记
-//
-//! Type-safe extension / depot keys for writing auth-flow results into
-//! framework-specific request storage, avoiding collisions with business-layer
-//! arbitrary `String` inserts.
+//! 写入请求扩展的类型 | Types stored in request extensions
 
-use sa_token_core::router::AuthFlowResult;
-use sa_token_core::token::TokenValue;
+use sa_token_core::{SaTokenContext, TokenValue};
 
-/// Newtype wrapper for `login_id` stored in extensions (avoids clashing with
-/// arbitrary `String` values that business code might insert).
+/// 已登录的账号 ID。用专用类型，不会与业务自己存入的 `String` 冲突。
+/// Id of the logged-in account; a dedicated type cannot clash with a `String` stored by the
+/// application.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SaLoginId(pub String);
 
 impl SaLoginId {
-    /// Borrow as `&str`.
+    /// 借用为 `&str` | Borrow as `&str`
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// Consume and return the inner `String`.
+    /// 取出内部字符串 | Return the inner string
+    #[must_use]
     pub fn into_inner(self) -> String {
         self.0
     }
@@ -36,35 +34,29 @@ impl std::fmt::Display for SaLoginId {
     }
 }
 
-/// Write auth-flow results into typed `http::Extensions` (Axum / Actix / Poem).
-///
-/// Inserts:
-/// - [`TokenValue`] (if present)
-/// - [`SaLoginId`] (if present)
-/// - [`SaTokenContext`](sa_token_core::SaTokenContext) clone
-pub fn apply_to_typed_extensions(extensions: &mut http::Extensions, flow: &AuthFlowResult) {
-    if let Some(token) = &flow.token {
-        extensions.insert(token.clone());
-    }
-    if let Some(login_id) = &flow.login_id {
-        extensions.insert(SaLoginId(login_id.clone()));
-    }
-    extensions.insert(flow.context.clone());
+/// 可以存放任意类型的请求扩展 | Request extensions that hold values of any type
+pub trait ExtensionStore {
+    /// 存入一个值，替换同类型的旧值 | Store a value, replacing one of the same type
+    fn put<T: Clone + Send + Sync + 'static>(&mut self, value: T);
 }
 
-/// Write auth-flow results using framework-specific insert callbacks
-/// (Salvo Depot, Tide `set_ext`, etc.).
-pub fn apply_with_callbacks(
-    flow: &AuthFlowResult,
-    insert_token: impl FnOnce(TokenValue),
-    insert_login_id: impl FnOnce(SaLoginId),
-    insert_context: impl FnOnce(sa_token_core::SaTokenContext),
-) {
-    if let Some(token) = &flow.token {
-        insert_token(token.clone());
+impl ExtensionStore for http::Extensions {
+    fn put<T: Clone + Send + Sync + 'static>(&mut self, value: T) {
+        self.insert(value);
     }
-    if let Some(login_id) = &flow.login_id {
-        insert_login_id(SaLoginId(login_id.clone()));
+}
+
+/// 把请求上下文写入扩展：[`SaTokenContext`]、请求携带的 [`TokenValue`]（不代表有效），
+/// 以及已登录时的 [`SaLoginId`]。
+///
+/// Store the request context: the [`SaTokenContext`], the [`TokenValue`] that was sent (valid
+/// or not) and, when logged in, the [`SaLoginId`].
+pub fn store_context(extensions: &mut impl ExtensionStore, context: &SaTokenContext) {
+    if let Some(token) = context.token() {
+        extensions.put::<TokenValue>(token);
     }
-    insert_context(flow.context.clone());
+    if let Some(login_id) = context.login_id() {
+        extensions.put(SaLoginId(login_id));
+    }
+    extensions.put(context.clone());
 }

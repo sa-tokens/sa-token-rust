@@ -1,0 +1,96 @@
+{
+  "lists": {
+    "sa:login:tokens:admin:root": [
+      "065ed82e-38b2-4df6-acf4-ce8f64d134aa"
+    ],
+    "sa:login:tokens:alice": [
+      "550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5",
+      "cd7c827a-fe0e-4ed8-b55c-ced828b67068"
+    ],
+    "sa:login:tokens:banned": [
+      "ba38b0b6-9ad3-45e1-9348-c80dcb453ab9"
+    ],
+    "sa:login:tokens:idle": [
+      "d8f0fcd5-29d1-4803-9754-e3735b599a8d"
+    ],
+    "sa:login:tokens:swapped": [
+      "7a74f25b-ee04-43bd-a02e-00ca21f64acc"
+    ],
+    "sa:refresh:user:admin:root": [
+      "refresh_1798354697138_root_41d4d53e2c1c483098bb44b7bf6ab1dc"
+    ],
+    "sa:refresh:user:alice": [
+      "refresh_1798354697137_alice_3d4b4e74df214997b5d3e6093f11fd9d",
+      "refresh_1798354697137_alice_b3836a53256a4774bface42a2d42fa22"
+    ],
+    "sa:refresh:user:banned": [
+      "refresh_1798354697138_banned_eadceb95286e4ceb8f17c438c7f239b4"
+    ],
+    "sa:refresh:user:idle": [
+      "refresh_1798354697138_idle_0407da3e2c4341e49908e672aa46378b"
+    ],
+    "sa:refresh:user:kicked": [
+      "refresh_1798354697138_kicked_80e4cdcc177c449ea3e44447b43b1be6"
+    ],
+    "sa:refresh:user:swapped": [
+      "refresh_1798354697138_swapped_9366fb670eb745a594652d72c5a7212a",
+      "refresh_1798354697138_swapped_4b3172ecb1024f61a95f97683f68f24b"
+    ]
+  },
+  "names": {
+    "alice_app": "cd7c827a-fe0e-4ed8-b55c-ced828b67068",
+    "alice_app_refresh": "refresh_1798354697137_alice_b3836a53256a4774bface42a2d42fa22",
+    "alice_pc": "550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5",
+    "alice_pc_refresh": "refresh_1798354697137_alice_3d4b4e74df214997b5d3e6093f11fd9d",
+    "banned_pc": "ba38b0b6-9ad3-45e1-9348-c80dcb453ab9",
+    "banned_pc_refresh": "refresh_1798354697138_banned_eadceb95286e4ceb8f17c438c7f239b4",
+    "idle_pc": "d8f0fcd5-29d1-4803-9754-e3735b599a8d",
+    "idle_pc_refresh": "refresh_1798354697138_idle_0407da3e2c4341e49908e672aa46378b",
+    "kicked_pc": "20cb7b0c-eec9-4ecc-8871-562adce9e1bd",
+    "kicked_pc_refresh": "refresh_1798354697138_kicked_80e4cdcc177c449ea3e44447b43b1be6",
+    "root_pc": "065ed82e-38b2-4df6-acf4-ce8f64d134aa",
+    "root_pc_refresh": "refresh_1798354697138_root_41d4d53e2c1c483098bb44b7bf6ab1dc",
+    "swapped_old": "06486f2e-d2de-42ae-9a72-025da8b58eaf",
+    "swapped_old_refresh": "refresh_1798354697138_swapped_9366fb670eb745a594652d72c5a7212a",
+    "swapped_pc": "7a74f25b-ee04-43bd-a02e-00ca21f64acc",
+    "swapped_pc_refresh": "refresh_1798354697138_swapped_4b3172ecb1024f61a95f97683f68f24b"
+  },
+  "strings": {
+    "sa:disable:banned:login": "1",
+    "sa:login:token:admin:root": "065ed82e-38b2-4df6-acf4-ce8f64d134aa",
+    "sa:login:token:alice": "cd7c827a-fe0e-4ed8-b55c-ced828b67068",
+    "sa:login:token:banned": "ba38b0b6-9ad3-45e1-9348-c80dcb453ab9",
+    "sa:login:token:idle": "d8f0fcd5-29d1-4803-9754-e3735b599a8d",
+    "sa:login:token:kicked": "20cb7b0c-eec9-4ecc-8871-562adce9e1bd",
+    "sa:login:token:swapped": "7a74f25b-ee04-43bd-a02e-00ca21f64acc",
+    "sa:permission:alice": "[\"doc:read\"]",
+    "sa:refresh:refresh_1798354697137_alice_3d4b4e74df214997b5d3e6093f11fd9d": "{\"access_token\":\"550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5\",\"login_id\":\"alice\",\"created_at\":\"2026-12-27T06:58:17.137900+00:00\",\"expire_time\":\"2126-12-03T06:58:17.137899+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:refresh:refresh_1798354697137_alice_b3836a53256a4774bface42a2d42fa22": "{\"access_token\":\"cd7c827a-fe0e-4ed8-b55c-ced828b67068\",\"login_id\":\"alice\",\"created_at\":\"2026-12-27T06:58:17.138046+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138046+00:00\"}",
+    "sa:refresh:refresh_1798354697138_banned_eadceb95286e4ceb8f17c438c7f239b4": "{\"access_token\":\"ba38b0b6-9ad3-45e1-9348-c80dcb453ab9\",\"login_id\":\"banned\",\"created_at\":\"2026-12-27T06:58:17.138548+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138548+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:refresh:refresh_1798354697138_idle_0407da3e2c4341e49908e672aa46378b": "{\"access_token\":\"d8f0fcd5-29d1-4803-9754-e3735b599a8d\",\"login_id\":\"idle\",\"created_at\":\"2026-12-27T06:58:17.138613+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138613+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:refresh:refresh_1798354697138_kicked_80e4cdcc177c449ea3e44447b43b1be6": "{\"access_token\":\"20cb7b0c-eec9-4ecc-8871-562adce9e1bd\",\"login_id\":\"kicked\",\"created_at\":\"2026-12-27T06:58:17.138272+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138272+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:refresh:refresh_1798354697138_root_41d4d53e2c1c483098bb44b7bf6ab1dc": "{\"access_token\":\"065ed82e-38b2-4df6-acf4-ce8f64d134aa\",\"login_id\":\"root\",\"created_at\":\"2026-12-27T06:58:17.138202+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138202+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:refresh:refresh_1798354697138_swapped_4b3172ecb1024f61a95f97683f68f24b": "{\"access_token\":\"7a74f25b-ee04-43bd-a02e-00ca21f64acc\",\"login_id\":\"swapped\",\"created_at\":\"2026-12-27T06:58:17.138489+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138489+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:refresh:refresh_1798354697138_swapped_9366fb670eb745a594652d72c5a7212a": "{\"access_token\":\"06486f2e-d2de-42ae-9a72-025da8b58eaf\",\"login_id\":\"swapped\",\"created_at\":\"2026-12-27T06:58:17.138381+00:00\",\"expire_time\":\"2126-12-03T06:58:17.138381+00:00\",\"extra_data\":{\"team\":7}}",
+    "sa:role:alice": "[\"editor\"]",
+    "sa:session:admin:root": "{\"id\":\"admin:root\",\"create_time\":\"2026-12-27T06:58:17.138173Z\",\"terminal_list\":[{\"index\":1,\"token_value\":\"065ed82e-38b2-4df6-acf4-ce8f64d134aa\",\"device_type\":\"pc\",\"device_id\":null,\"extra_data\":{\"team\":7},\"create_time\":1798354697138}],\"history_terminal_count\":1}",
+    "sa:session:alice": "{\"id\":\"alice\",\"create_time\":\"2026-12-27T06:58:17.137837Z\",\"terminal_list\":[{\"index\":1,\"token_value\":\"550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5\",\"device_type\":\"pc\",\"device_id\":null,\"extra_data\":{\"team\":7},\"create_time\":1798354697137},{\"index\":2,\"token_value\":\"cd7c827a-fe0e-4ed8-b55c-ced828b67068\",\"device_type\":\"app\",\"device_id\":null,\"extra_data\":null,\"create_time\":1798354697137}],\"history_terminal_count\":2,\"theme\":\"dark\"}",
+    "sa:session:banned": "{\"id\":\"banned\",\"create_time\":\"2026-12-27T06:58:17.138521Z\",\"terminal_list\":[{\"index\":1,\"token_value\":\"ba38b0b6-9ad3-45e1-9348-c80dcb453ab9\",\"device_type\":\"pc\",\"device_id\":null,\"extra_data\":{\"team\":7},\"create_time\":1798354697138}],\"history_terminal_count\":1}",
+    "sa:session:idle": "{\"id\":\"idle\",\"create_time\":\"2026-12-27T06:58:17.138584Z\",\"terminal_list\":[{\"index\":1,\"token_value\":\"d8f0fcd5-29d1-4803-9754-e3735b599a8d\",\"device_type\":\"pc\",\"device_id\":null,\"extra_data\":{\"team\":7},\"create_time\":1798354697138}],\"history_terminal_count\":1}",
+    "sa:session:swapped": "{\"id\":\"swapped\",\"create_time\":\"2026-12-27T06:58:17.138351Z\",\"terminal_list\":[{\"index\":2,\"token_value\":\"7a74f25b-ee04-43bd-a02e-00ca21f64acc\",\"device_type\":\"pc\",\"device_id\":null,\"extra_data\":{\"team\":7},\"create_time\":1798354697138}],\"history_terminal_count\":2}",
+    "sa:token-id:06486f2e-d2de-42ae-9a72-025da8b58eaf": "-4",
+    "sa:token-id:065ed82e-38b2-4df6-acf4-ce8f64d134aa": "admin\u0001root",
+    "sa:token-id:20cb7b0c-eec9-4ecc-8871-562adce9e1bd": "-5",
+    "sa:token-id:550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5": "default\u0001alice",
+    "sa:token-id:7a74f25b-ee04-43bd-a02e-00ca21f64acc": "default\u0001swapped",
+    "sa:token-id:ba38b0b6-9ad3-45e1-9348-c80dcb453ab9": "default\u0001banned",
+    "sa:token-id:cd7c827a-fe0e-4ed8-b55c-ced828b67068": "default\u0001alice",
+    "sa:token-id:d8f0fcd5-29d1-4803-9754-e3735b599a8d": "default\u0001idle",
+    "sa:token-session:550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5": "{\"id\":\"token-session:550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5\",\"create_time\":\"2026-12-27T06:58:17.138130Z\",\"terminal_list\":[],\"history_terminal_count\":0,\"step\":2}",
+    "sa:token:065ed82e-38b2-4df6-acf4-ce8f64d134aa": "{\"token\":\"065ed82e-38b2-4df6-acf4-ce8f64d134aa\",\"login_id\":\"root\",\"login_type\":\"admin\",\"create_time\":\"2026-12-27T06:58:17.138164Z\",\"last_active_time\":\"2026-12-27T06:58:17.138164Z\",\"expire_time\":\"2126-12-03T06:58:17.138164Z\",\"device\":\"pc\",\"extra_data\":{\"team\":7},\"nonce\":null,\"refresh_token\":\"refresh_1798354697138_root_41d4d53e2c1c483098bb44b7bf6ab1dc\",\"refresh_token_expire_time\":\"2126-12-03T06:58:17.138167Z\",\"active_timeout_override\":null}",
+    "sa:token:550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5": "{\"token\":\"550ad9f8-cc34-4aae-a7b5-0da42ef9e7c5\",\"login_id\":\"alice\",\"login_type\":\"default\",\"create_time\":\"2026-12-27T06:58:17.137744Z\",\"last_active_time\":\"2026-12-27T06:58:17.137763Z\",\"expire_time\":\"2126-12-03T06:58:17.137763Z\",\"device\":\"pc\",\"extra_data\":{\"team\":7},\"nonce\":null,\"refresh_token\":\"refresh_1798354697137_alice_3d4b4e74df214997b5d3e6093f11fd9d\",\"refresh_token_expire_time\":\"2126-12-03T06:58:17.137785Z\",\"active_timeout_override\":null}",
+    "sa:token:7a74f25b-ee04-43bd-a02e-00ca21f64acc": "{\"token\":\"7a74f25b-ee04-43bd-a02e-00ca21f64acc\",\"login_id\":\"swapped\",\"login_type\":\"default\",\"create_time\":\"2026-12-27T06:58:17.138419Z\",\"last_active_time\":\"2026-12-27T06:58:17.138420Z\",\"expire_time\":\"2126-12-03T06:58:17.138420Z\",\"device\":\"pc\",\"extra_data\":{\"team\":7},\"nonce\":null,\"refresh_token\":\"refresh_1798354697138_swapped_4b3172ecb1024f61a95f97683f68f24b\",\"refresh_token_expire_time\":\"2126-12-03T06:58:17.138456Z\",\"active_timeout_override\":null}",
+    "sa:token:ba38b0b6-9ad3-45e1-9348-c80dcb453ab9": "{\"token\":\"ba38b0b6-9ad3-45e1-9348-c80dcb453ab9\",\"login_id\":\"banned\",\"login_type\":\"default\",\"create_time\":\"2026-12-27T06:58:17.138513Z\",\"last_active_time\":\"2026-12-27T06:58:17.138514Z\",\"expire_time\":\"2126-12-03T06:58:17.138514Z\",\"device\":\"pc\",\"extra_data\":{\"team\":7},\"nonce\":null,\"refresh_token\":\"refresh_1798354697138_banned_eadceb95286e4ceb8f17c438c7f239b4\",\"refresh_token_expire_time\":\"2126-12-03T06:58:17.138516Z\",\"active_timeout_override\":null}",
+    "sa:token:cd7c827a-fe0e-4ed8-b55c-ced828b67068": "{\"token\":\"cd7c827a-fe0e-4ed8-b55c-ced828b67068\",\"login_id\":\"alice\",\"login_type\":\"default\",\"create_time\":\"2026-12-27T06:58:17.137989Z\",\"last_active_time\":\"2026-12-27T06:58:17.137990Z\",\"expire_time\":\"2126-12-03T06:58:17.137990Z\",\"device\":\"app\",\"extra_data\":null,\"nonce\":null,\"refresh_token\":\"refresh_1798354697137_alice_b3836a53256a4774bface42a2d42fa22\",\"refresh_token_expire_time\":\"2126-12-03T06:58:17.137993Z\",\"active_timeout_override\":null}"
+  }
+}

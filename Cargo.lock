@@ -30,7 +30,7 @@ dependencies = [
  "actix-utils",
  "base64 0.22.1",
  "bitflags 2.13.2",
- "brotli",
+ "brotli 9.1.0",
  "bytes",
  "bytestring",
  "derive_more",
@@ -54,7 +54,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
- "zstd",
+ "zstd 0.14.3",
 ]
 
 [[package]]
@@ -303,9 +303,24 @@ dependencies = [
 
 [[package]]
 name = "alloc-no-stdlib"
+version = "2.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+
+[[package]]
+name = "alloc-no-stdlib"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+
+[[package]]
+name = "alloc-stdlib"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+dependencies = [
+ "alloc-no-stdlib 2.0.4",
+]
 
 [[package]]
 name = "alloc-stdlib"
@@ -313,7 +328,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
 dependencies = [
- "alloc-no-stdlib",
+ "alloc-no-stdlib 3.0.0",
 ]
 
 [[package]]
@@ -725,6 +740,8 @@ dependencies = [
  "http 1.5.0",
  "http-body 1.1.0",
  "http-body-util",
+ "hyper 1.12.0",
+ "hyper-util",
  "itoa",
  "matchit 0.8.4",
  "memchr",
@@ -735,6 +752,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sync_wrapper",
+ "tokio",
  "tower 0.5.3",
  "tower-layer",
  "tower-service",
@@ -940,13 +958,34 @@ checksum = "b654fee34da149f35fa96ba970ca2d342490f7461fbaa99b6588b63595c7fccf"
 
 [[package]]
 name = "brotli"
+version = "8.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cc91aac060a7a1e25823bdccbfb6af1875b88f17c6daac97894eed8207166b3"
+dependencies = [
+ "alloc-no-stdlib 2.0.4",
+ "alloc-stdlib 0.2.4",
+ "brotli-decompressor 5.0.3",
+]
+
+[[package]]
+name = "brotli"
 version = "9.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6737ce8b81460bf9407909f73ff50bf13f7cb8577e1e76715f57ed0eba58ba44"
 dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
- "brotli-decompressor",
+ "alloc-no-stdlib 3.0.0",
+ "alloc-stdlib 0.3.0",
+ "brotli-decompressor 6.2.0",
+]
+
+[[package]]
+name = "brotli-decompressor"
+version = "5.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+dependencies = [
+ "alloc-no-stdlib 2.0.4",
+ "alloc-stdlib 0.2.4",
 ]
 
 [[package]]
@@ -955,8 +994,8 @@ version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "34c6783f42c21c952ad7112b354f0ba2f10760e9decea5b1b60523d6e270faaf"
 dependencies = [
- "alloc-no-stdlib",
- "alloc-stdlib",
+ "alloc-no-stdlib 3.0.0",
+ "alloc-stdlib 0.3.0",
 ]
 
 [[package]]
@@ -2958,6 +2997,7 @@ version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e99fb7a497b1e3339bc746195567ed8d3e24945ecd636e3619d20b9de9e9149"
 dependencies = [
+ "cc",
  "pkg-config",
  "vcpkg",
 ]
@@ -3342,6 +3382,7 @@ dependencies = [
  "ntex-io",
  "ntex-rt",
  "ntex-service",
+ "ntex-tokio",
  "ntex-util",
  "thiserror 2.0.21",
 ]
@@ -3369,6 +3410,7 @@ dependencies = [
  "futures-timer",
  "log",
  "oneshot",
+ "tokio",
 ]
 
 [[package]]
@@ -3416,6 +3458,19 @@ dependencies = [
  "ntex-net",
  "ntex-service",
  "ntex-util",
+]
+
+[[package]]
+name = "ntex-tokio"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa57071a4136ac715146348fe7535b79266e46d165d9734ea61469c2ebaae415"
+dependencies = [
+ "log",
+ "ntex-bytes",
+ "ntex-io",
+ "ntex-util",
+ "tokio",
 ]
 
 [[package]]
@@ -4647,7 +4702,6 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "fory",
- "http 1.5.0",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4658,8 +4712,6 @@ dependencies = [
 name = "sa-token-core"
 version = "0.2.1"
 dependencies = [
- "anyhow",
- "argon2",
  "async-trait",
  "base64 0.22.1",
  "chrono",
@@ -4667,15 +4719,16 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "jsonwebtoken 10.4.0",
- "reqwest",
  "sa-token-adapter",
  "sa-token-storage-memory",
+ "sa-token-storage-testkit",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "urlencoding",
  "uuid",
 ]
@@ -4684,28 +4737,50 @@ dependencies = [
 name = "sa-token-integration-tests"
 version = "0.2.1"
 dependencies = [
+ "actix-http",
  "actix-web",
  "async-trait",
  "axum 0.8.9",
  "chrono",
+ "futures",
+ "gotham",
  "http 1.5.0",
+ "ntex",
+ "poem",
+ "rocket",
  "sa-token-adapter",
  "sa-token-core",
- "sa-token-plugin-actix-web-v4",
+ "sa-token-oauth2",
+ "sa-token-online",
+ "sa-token-plugin-actix-web",
  "sa-token-plugin-axum",
+ "sa-token-plugin-gotham",
+ "sa-token-plugin-ntex",
+ "sa-token-plugin-poem",
+ "sa-token-plugin-rocket",
+ "sa-token-plugin-salvo",
+ "sa-token-plugin-tide",
  "sa-token-plugin-tonic",
+ "sa-token-plugin-warp",
+ "sa-token-sso",
  "sa-token-storage-memory",
+ "sa-token-storage-redis",
+ "sa-token-storage-testkit",
+ "salvo",
  "serde_json",
  "serial_test",
+ "tide",
  "tokio",
  "tonic",
  "tower 0.5.3",
+ "warp",
 ]
 
 [[package]]
 name = "sa-token-macro"
 version = "0.2.1"
 dependencies = [
+ "proc-macro-crate 3.5.0",
  "proc-macro2",
  "quote",
  "sa-token-core",
@@ -4715,64 +4790,73 @@ dependencies = [
 ]
 
 [[package]]
+name = "sa-token-oauth2"
+version = "0.2.1"
+dependencies = [
+ "argon2",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-storage-memory",
+ "serde",
+ "sha2 0.11.1",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "sa-token-online"
+version = "0.2.1"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-storage-memory",
+ "serde",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "sa-token-plugin-actix-web"
 version = "0.2.1"
 dependencies = [
- "sa-token-plugin-actix-web-v4",
- "sa-token-plugin-actix-web-v5",
+ "actix-web",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-plugin-common",
+ "sa-token-storage-memory",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-actix-web-v4"
 version = "0.2.1"
 dependencies = [
- "actix-web",
- "async-trait",
- "futures",
- "sa-token-adapter",
- "sa-token-core",
- "sa-token-macro",
- "sa-token-plugin-common",
- "sa-token-storage-database",
- "sa-token-storage-memory",
- "sa-token-storage-redis",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "urlencoding",
-]
-
-[[package]]
-name = "sa-token-plugin-actix-web-v5"
-version = "0.2.1"
-dependencies = [
- "sa-token-plugin-common",
- "sa-token-storage-database",
- "sa-token-storage-memory",
- "sa-token-storage-redis",
+ "sa-token-plugin-actix-web",
 ]
 
 [[package]]
 name = "sa-token-plugin-axum"
 version = "0.2.1"
 dependencies = [
- "async-trait",
  "axum 0.8.9",
  "http 1.5.0",
- "http-body 1.1.0",
  "sa-token-adapter",
  "sa-token-core",
- "sa-token-macro",
  "sa-token-plugin-common",
- "sa-token-storage-database",
  "sa-token-storage-memory",
- "sa-token-storage-redis",
+ "sa-token-storage-testkit",
  "serde",
  "serde_json",
  "tokio",
  "tower 0.5.3",
- "tracing",
 ]
 
 [[package]]
@@ -4782,205 +4866,156 @@ dependencies = [
  "http 1.5.0",
  "sa-token-adapter",
  "sa-token-core",
- "serde",
+ "sa-token-macro",
+ "sa-token-storage-database",
+ "sa-token-storage-memory",
+ "sa-token-storage-redis",
+ "sa-token-storage-testkit",
  "serde_json",
- "tracing",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-gotham"
 version = "0.2.1"
 dependencies = [
- "sa-token-plugin-gotham-v074",
+ "gotham",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-plugin-common",
+ "sa-token-storage-memory",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-gotham-v074"
 version = "0.2.1"
 dependencies = [
- "async-trait",
- "gotham",
- "gotham_derive",
- "http 1.5.0",
- "hyper 0.14.32",
- "mime",
- "sa-token-adapter",
- "sa-token-core",
- "sa-token-macro",
- "sa-token-plugin-common",
- "sa-token-storage-database",
- "sa-token-storage-memory",
- "sa-token-storage-redis",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "urlencoding",
+ "sa-token-plugin-gotham",
 ]
 
 [[package]]
 name = "sa-token-plugin-ntex"
 version = "0.2.1"
 dependencies = [
- "sa-token-plugin-ntex-v212",
+ "ntex",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-plugin-common",
+ "sa-token-storage-memory",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-ntex-v212"
 version = "0.2.1"
 dependencies = [
- "async-trait",
- "http 1.5.0",
- "ntex",
- "sa-token-adapter",
- "sa-token-core",
- "sa-token-macro",
- "sa-token-plugin-common",
- "sa-token-storage-database",
- "sa-token-storage-memory",
- "sa-token-storage-redis",
- "serde",
- "serde_json",
- "tracing",
- "urlencoding",
+ "sa-token-plugin-ntex",
 ]
 
 [[package]]
 name = "sa-token-plugin-poem"
 version = "0.2.1"
 dependencies = [
- "async-trait",
  "poem",
  "sa-token-adapter",
  "sa-token-core",
- "sa-token-macro",
  "sa-token-plugin-common",
- "sa-token-storage-database",
  "sa-token-storage-memory",
- "sa-token-storage-redis",
  "serde",
  "serde_json",
  "tokio",
- "tracing",
- "urlencoding",
 ]
 
 [[package]]
 name = "sa-token-plugin-rocket"
 version = "0.2.1"
 dependencies = [
- "sa-token-plugin-rocket-v05",
+ "rocket",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-plugin-common",
+ "sa-token-storage-memory",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-rocket-v05"
 version = "0.2.1"
 dependencies = [
- "async-trait",
- "rocket",
- "sa-token-adapter",
- "sa-token-core",
- "sa-token-macro",
- "sa-token-plugin-common",
- "sa-token-storage-database",
- "sa-token-storage-memory",
- "sa-token-storage-redis",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
- "urlencoding",
+ "sa-token-plugin-rocket",
 ]
 
 [[package]]
 name = "sa-token-plugin-salvo"
 version = "0.2.1"
 dependencies = [
- "sa-token-plugin-salvo-v079",
+ "http 1.5.0",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-plugin-common",
+ "sa-token-storage-memory",
+ "salvo",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-salvo-v079"
 version = "0.2.1"
 dependencies = [
- "async-trait",
- "http 1.5.0",
- "sa-token-adapter",
- "sa-token-core",
- "sa-token-macro",
- "sa-token-plugin-common",
- "sa-token-storage-database",
- "sa-token-storage-memory",
- "sa-token-storage-redis",
- "salvo",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
+ "sa-token-plugin-salvo",
 ]
 
 [[package]]
 name = "sa-token-plugin-tide"
 version = "0.2.1"
 dependencies = [
- "async-std",
  "async-trait",
- "http 1.5.0",
  "sa-token-adapter",
  "sa-token-core",
- "sa-token-macro",
  "sa-token-plugin-common",
- "sa-token-storage-database",
  "sa-token-storage-memory",
- "sa-token-storage-redis",
  "serde",
  "serde_json",
  "tide",
- "tracing",
- "urlencoding",
+ "tokio",
 ]
 
 [[package]]
 name = "sa-token-plugin-tonic"
 version = "0.2.1"
 dependencies = [
- "async-trait",
  "http 1.5.0",
- "http-body 1.1.0",
- "prost",
  "sa-token-adapter",
  "sa-token-core",
- "sa-token-macro",
  "sa-token-plugin-common",
- "sa-token-storage-database",
  "sa-token-storage-memory",
- "sa-token-storage-redis",
  "serde",
  "serde_json",
  "tokio",
  "tonic",
  "tower 0.5.3",
- "tracing",
 ]
 
 [[package]]
 name = "sa-token-plugin-warp"
 version = "0.2.1"
 dependencies = [
- "async-trait",
- "http 1.5.0",
  "sa-token-adapter",
  "sa-token-core",
- "sa-token-macro",
  "sa-token-plugin-common",
- "sa-token-storage-database",
  "sa-token-storage-memory",
- "sa-token-storage-redis",
  "serde",
  "serde_json",
  "tokio",
- "tracing",
- "urlencoding",
  "warp",
 ]
 
@@ -4993,6 +5028,9 @@ dependencies = [
  "sa-token-adapter",
  "sa-token-core",
  "sa-token-macro",
+ "sa-token-oauth2",
+ "sa-token-online",
+ "sa-token-sso",
  "sa-token-storage-database",
  "sa-token-storage-memory",
  "sa-token-storage-redis",
@@ -5000,6 +5038,24 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "sa-token-sso"
+version = "0.2.1"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "reqwest",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-storage-memory",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "urlencoding",
+ "uuid",
 ]
 
 [[package]]
@@ -5023,6 +5079,7 @@ dependencies = [
  "chrono",
  "regex",
  "sa-token-adapter",
+ "sa-token-storage-testkit",
  "tokio",
 ]
 
@@ -5033,8 +5090,18 @@ dependencies = [
  "async-trait",
  "redis",
  "sa-token-adapter",
+ "sa-token-storage-testkit",
  "serde",
  "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "sa-token-storage-testkit"
+version = "0.2.1"
+dependencies = [
+ "async-trait",
+ "sa-token-adapter",
  "tokio",
 ]
 
@@ -5106,9 +5173,12 @@ checksum = "c7a887d957cfc87e4f25e33d37bfc8aac0544ab95478b4620faaa2f0be522c27"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "brotli 8.0.4",
  "bytes",
  "cookie 0.18.2",
+ "encoding_rs",
  "enumflags2",
+ "flate2",
  "form_urlencoded",
  "futures-channel",
  "futures-util",
@@ -5133,6 +5203,7 @@ dependencies = [
  "serde",
  "serde-xml-rs",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tempfile",
  "thiserror 2.0.21",
@@ -5140,6 +5211,8 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "tracing",
+ "url",
+ "zstd 0.13.5",
 ]
 
 [[package]]
@@ -5582,6 +5655,20 @@ checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
  "der",
+]
+
+[[package]]
+name = "sqlite-storage-example"
+version = "0.2.1"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "sa-token-adapter",
+ "sa-token-core",
+ "sa-token-storage-testkit",
+ "sqlx",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -6408,7 +6495,6 @@ dependencies = [
 name = "tonic-full-example"
 version = "0.2.1"
 dependencies = [
- "anyhow",
  "prost",
  "sa-token-core",
  "sa-token-plugin-tonic",
@@ -7420,11 +7506,29 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zstd"
+version = "0.13.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50adf04cf3ec914b0b9905c9dde90c80fe74bfd701e331fc80a39c512c525278"
+dependencies = [
+ "zstd-safe 7.4.1",
+]
+
+[[package]]
+name = "zstd"
 version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db3ae9bf90af6e40197bef767eeefc46ad6397420fe873830bd85e5fbbfb3c70"
 dependencies = [
- "zstd-safe",
+ "zstd-safe 8.2.0",
+]
+
+[[package]]
+name = "zstd-safe"
+version = "7.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "498d94ad68720c89b4fbe41b9090850651e68cb2dd9210ce7ffbff3a94653819"
+dependencies = [
+ "zstd-sys",
 ]
 
 [[package]]

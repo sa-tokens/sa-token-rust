@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -15,35 +14,32 @@ description = "Axum framework integration for sa-token-rust - All-in-one package
 [dependencies]
 sa-token-core = { workspace = true }
 sa-token-adapter = { workspace = true }
-sa-token-macro = { workspace = true }
 sa-token-plugin-common = { workspace = true }
 
-sa-token-storage-memory = { workspace = true, optional = true }
-sa-token-storage-redis = { workspace = true, optional = true }
-sa-token-storage-database = { workspace = true, optional = true }
-
-tokio = { workspace = true }
-async-trait = { workspace = true }
-
-axum-08 = { package = "axum", version = "0.8.9", optional = true, default-features = false, features = ["json"] }
-tower-08 = { package = "tower", version = "0.5.3", optional = true }
+axum = { version = "0.8.9", optional = true, default-features = false, features = ["json"] }
+tower = { version = "0.5.3", optional = true }
 
 http = { workspace = true }
-http-body = "1.0.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-tracing = { workspace = true }
+
+[dev-dependencies]
+# README 示例需要 axum::serve | The README example needs axum::serve
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+sa-token-storage-memory = { workspace = true }
+sa-token-storage-testkit = { path = "../sa-token-storage-testkit" }
+tokio = { workspace = true }
 
 [features]
 default = ["axum-08", "memory"]
-axum-08 = ["dep:axum-08", "dep:tower-08"]
-memory = ["dep:sa-token-storage-memory"]
-redis = ["dep:sa-token-storage-redis"]
-database = ["dep:sa-token-storage-database"]
+axum-08 = ["dep:axum", "dep:tower"]
+memory = ["sa-token-plugin-common/memory"]
+redis = ["sa-token-plugin-common/redis"]
+database = ["sa-token-plugin-common/database"]
 full = ["memory", "redis", "database"]
 
 [package.metadata.docs.rs]
-features = ["memory", "redis", "database"]
+all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]

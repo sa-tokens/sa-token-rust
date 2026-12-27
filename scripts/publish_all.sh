@@ -35,21 +35,10 @@ if [[ "$VERIFY" == "1" ]]; then
   echo "  [1/4] cargo fmt --check"
   cargo fmt --all --manifest-path "$WORKSPACE_ROOT/Cargo.toml" -- --check
 
-  # 2) lint 门禁（阻塞档）：panic 类 lint 暂时豁免，
-  #    豁免清单 == P9/P12 的待办清单，不允许扩大
+  # 2) lint 门禁，与 CI 相同
   echo "  [2/4] cargo clippy -D warnings"
-  cargo clippy --workspace --all-targets \
-    --manifest-path "$WORKSPACE_ROOT/Cargo.toml" -- \
-    -D warnings \
-    -A clippy::unwrap_used \
-    -A clippy::expect_used \
-    -A clippy::panic \
-    -A clippy::indexing_slicing \
-    -A clippy::unwrap_in_result \
-    -A missing_docs \
-    -A unreachable_pub \
-    -A missing_debug_implementations \
-    -A unused_qualifications
+  cargo clippy --workspace --all-targets --all-features \
+    --manifest-path "$WORKSPACE_ROOT/Cargo.toml" -- -D warnings
 
   # 3) 测试门禁
   echo "  [3/4] cargo test --workspace"
@@ -66,44 +55,37 @@ if [[ "$VERIFY" == "1" ]]; then
   echo "Quality gate passed."
 fi
 
-# 发布顺序：先基础库，再版本绑定插件，最后 facade 与根包
+# 发布顺序：基础库、扩展、插件、旧名称的转发包，最后根包
 publish "$WORKSPACE_ROOT/sa-token-adapter/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-storage-testkit/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-storage-memory/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-storage-redis/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-core/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-macro/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-storage-database/Cargo.toml"
-# 通用插件共享层
+publish "$WORKSPACE_ROOT/sa-token-oauth2/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-sso/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-online/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-plugin-common/Cargo.toml"
-# 一体化插件
+
+# 框架插件
 publish "$WORKSPACE_ROOT/sa-token-plugin-axum/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-actix-web/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-plugin-poem/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-rocket/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-salvo/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-plugin-tide/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-plugin-warp/Cargo.toml"
-
-# Actix（v* -> facade）
-publish "$WORKSPACE_ROOT/sa-token-plugin-actix-web-v4/Cargo.toml"
-publish "$WORKSPACE_ROOT/sa-token-plugin-actix-web-v5/Cargo.toml"
-publish "$WORKSPACE_ROOT/sa-token-plugin-actix-web/Cargo.toml"
-
-# Rocket（v* -> facade）
-publish "$WORKSPACE_ROOT/sa-token-plugin-rocket-v05/Cargo.toml"
-publish "$WORKSPACE_ROOT/sa-token-plugin-rocket/Cargo.toml"
-
-# Salvo（v* -> facade）
-publish "$WORKSPACE_ROOT/sa-token-plugin-salvo-v079/Cargo.toml"
-publish "$WORKSPACE_ROOT/sa-token-plugin-salvo/Cargo.toml"
-
-# Gotham（v* -> facade）
-publish "$WORKSPACE_ROOT/sa-token-plugin-gotham-v074/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-plugin-gotham/Cargo.toml"
-
-# Ntex（v* -> facade）
-publish "$WORKSPACE_ROOT/sa-token-plugin-ntex-v212/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-plugin-ntex/Cargo.toml"
-
-# Tonic gRPC 插件（须在根 facade 包之前发布，供依赖解析）
 publish "$WORKSPACE_ROOT/sa-token-plugin-tonic/Cargo.toml"
+
+# 旧的 -vN 名称，只做转发
+publish "$WORKSPACE_ROOT/sa-token-plugin-actix-web-v4/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-rocket-v05/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-salvo-v079/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-gotham-v074/Cargo.toml"
+publish "$WORKSPACE_ROOT/sa-token-plugin-ntex-v212/Cargo.toml"
 
 # 根包
 publish "$WORKSPACE_ROOT/Cargo.toml"

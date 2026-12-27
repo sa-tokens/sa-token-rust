@@ -10,7 +10,7 @@ Prefer a single framework plugin crate (it re-exports core types and macros):
 
 ```toml
 [dependencies]
-sa-token-plugin-axum = "0.2.0"
+sa-token-plugin-axum = "0.2.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -27,14 +27,14 @@ use sa_token_plugin_axum::*;
 |---------|--------|
 | `memory` | Default; in-process storage |
 | `redis` | Redis backend |
-| `database` | Database backend (basic KV; see [Storage](/guide/storage.md) for limits) |
+| `database` | Database backend (experimental, basic KV only, login unsupported; see [Storage](/guide/storage.md) for limits) |
 | `full` | All of the above |
 
 Optional on the root / core crates: `fory` enables binary `ForySerializer` for storage payloads. Default encoding is JSON — see [Storage](/guide/storage.md).
 
 ```toml
 sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
-# sa-token = { version = "0.2.1", features = ["fory"] }
+# sa-token-rust = { version = "0.2.1", features = ["fory"] }
 ```
 
 ### Choosing a plugin
@@ -43,9 +43,10 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 |-------|--------|
 | `sa-token-plugin-axum` | All-in-one; default `axum-08` + `memory` |
 | `sa-token-plugin-poem` / `warp` / `tide` | All-in-one |
-| `sa-token-plugin-actix-web` | Facade; default `v4`. The `v5` feature is a placeholder — use `v4` in production |
-| `sa-token-plugin-rocket` / `salvo` / `gotham` / `ntex` | Facades; pick the major version via features |
+| `sa-token-plugin-actix-web` | Defaults to `actix-4` + `memory` |
+| `sa-token-plugin-rocket` / `salvo` / `gotham` / `ntex` | The default feature matches the supported major version |
 | `sa-token-plugin-tonic` | gRPC |
+| `sa-token-oauth2` / `sa-token-sso` / `sa-token-online` | Optional extensions: OAuth2, single sign-on, online users and WebSocket |
 
 `SaTokenState` lives in `sa-token-plugin-common` and is re-exported by each plugin. Do not depend on removed `*-core` crates.
 
@@ -57,7 +58,6 @@ For fine-grained control you can pull in `sa-token-core` and `sa-token-storage-m
 use std::sync::Arc;
 use axum::{routing::get, Router};
 use sa_token_plugin_axum::*;
-use sa_token_core::router::PathAuthConfig;
 
 #[sa_check_login]
 async fn me() -> SaTokenResult<&'static str> {

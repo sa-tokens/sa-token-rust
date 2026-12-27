@@ -4,9 +4,46 @@
 //! sa-token 过程宏的共享工具。
 
 use proc_macro::TokenStream;
+use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::TokenStream as TokenStream2;
-use quote::quote;
+use quote::{format_ident, quote};
 use syn::{Attribute, ItemFn, LitStr, ReturnType, Token, parse::Parser, punctuated::Punctuated};
+
+/// Every crate through which users reach `sa_token_core`, besides depending on it directly.
+/// 用户除直接依赖外，可以间接用到 `sa_token_core` 的全部 crate。
+const REEXPORTERS: [&str; 11] = [
+    "sa-token-rust",
+    "sa-token-plugin-axum",
+    "sa-token-plugin-actix-web",
+    "sa-token-plugin-poem",
+    "sa-token-plugin-rocket",
+    "sa-token-plugin-salvo",
+    "sa-token-plugin-warp",
+    "sa-token-plugin-tonic",
+    "sa-token-plugin-ntex",
+    "sa-token-plugin-gotham",
+    "sa-token-plugin-tide",
+];
+
+/// The path by which the calling crate reaches `sa_token_core`, following renamed and
+/// re-exporting dependencies. Falls back to `::sa_token_core`.
+/// 调用方访问 `sa_token_core` 的路径，支持改名和经由其他 crate 重导出的依赖；找不到时用
+/// `::sa_token_core`。
+pub(crate) fn core_path() -> TokenStream2 {
+    let extern_name = |package: &str| match crate_name(package).ok()? {
+        // Tests and examples of the package refer to it by name.
+        // 该包自己的测试和示例按名字引用它。
+        FoundCrate::Itself => Some(format_ident!("{}", package.replace('-', "_"))),
+        FoundCrate::Name(name) => Some(format_ident!("{}", name)),
+    };
+    if let Some(core) = extern_name("sa-token-core") {
+        return quote!(::#core);
+    }
+    REEXPORTERS.into_iter().find_map(extern_name).map_or_else(
+        || quote!(::sa_token_core),
+        |via| quote!(::#via::sa_token_core),
+    )
+}
 
 /// Compile-error if the function is not `async fn`.
 /// 目标函数不是 `async fn` 时生成编译错误。
@@ -82,6 +119,10 @@ pub(crate) fn reject_ignore_conflict(input: &ItemFn) -> Option<TokenStream> {
 ///
 /// Does **not** add `#[doc(hidden)]` (handlers must stay in rustdoc).
 /// **不**添加 `#[doc(hidden)]`（业务 handler 必须出现在 rustdoc 中）。
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "callers hand over a freshly built `quote!`"
+)]
 pub(crate) fn expand_checked_fn(input: &ItemFn, check_code: TokenStream2) -> TokenStream {
     if let Some(err) = ensure_async_fn(input) {
         return err;
@@ -113,8 +154,8 @@ pub(crate) fn expand_checked_fn(input: &ItemFn, check_code: TokenStream2) -> Tok
     .into()
 }
 
-/// Parse a comma-separated `"a", "b"` list; empty or syntax error → compile_error.
-/// 解析逗号分隔的字符串列表；为空或语法错误时 compile_error。
+/// Parse a comma-separated `"a", "b"` list; empty or syntax error → `compile_error`.
+/// 解析逗号分隔的字符串列表；为空或语法错误时 `compile_error`。
 pub(crate) fn parse_nonempty_str_list(
     attr: TokenStream,
     empty_msg: &str,
@@ -135,18 +176,20 @@ pub(crate) fn parse_nonempty_str_list(
     }
 }
 
-/// Tokens: resolve current login_id from context + storage.
-/// 生成：从上下文+存储解析当前 login_id。
+/// Tokens: resolve current `login_id` from context + storage.
+/// 生成：从上下文+存储解析当前 `login_id`。
 pub(crate) fn resolve_login_id_tokens() -> TokenStream2 {
+    let core = core_path();
     quote! {
-        let __sa_login_id = sa_token_core::StpUtil::get_login_id_as_string().await?;
+        let __sa_login_id = #core::StpUtil::get_login_id_as_string().await?;
     }
 }
 
 /// Tokens: async login check (C2 strong path).
 /// 生成：异步登录强校验（C2 路径）。
 pub(crate) fn check_login_async_tokens() -> TokenStream2 {
+    let core = core_path();
     quote! {
-        sa_token_core::StpUtil::check_login_current_async().await?;
+        #core::StpUtil::check_login_current_async().await?;
     }
 }

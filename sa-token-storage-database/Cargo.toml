@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -15,7 +14,6 @@ description = "Database storage implementation for sa-token-rust (sqlx + Postgre
 [features]
 default = ["postgres"]
 postgres = ["sqlx/postgres"]
-mysql = ["sqlx/mysql"]
 
 [dependencies]
 sa-token-adapter = { workspace = true }

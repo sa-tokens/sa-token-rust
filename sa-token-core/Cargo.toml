@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -17,7 +16,6 @@ sa-token-adapter = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }
@@ -29,17 +27,18 @@ urlencoding = { workspace = true }
 hex = "0.4.3"
 getrandom = { workspace = true }
 base64 = { workspace = true }
-argon2 = { workspace = true }
 hmac = { workspace = true }
-reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
 sa-token-storage-memory = { workspace = true }
+# 只写 path：发布时会被去掉
+sa-token-storage-testkit = { path = "../sa-token-storage-testkit" }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
 
 [features]
 default = []
 fory = ["sa-token-adapter/fory"]
-sso-http = ["dep:reqwest"]
 
 [package.metadata.docs.rs]
 all-features = true

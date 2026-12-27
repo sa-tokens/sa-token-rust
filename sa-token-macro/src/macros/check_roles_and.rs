@@ -8,6 +8,7 @@ use syn::{ItemFn, parse_macro_input};
 use crate::utils::{expand_checked_fn, parse_nonempty_str_list, resolve_login_id_tokens};
 
 pub(crate) fn sa_check_roles_and_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let role_lits = match parse_nonempty_str_list(attr, "At least one role is required") {
         Ok(v) => v,
         Err(e) => return e,
@@ -18,7 +19,7 @@ pub(crate) fn sa_check_roles_and_impl(attr: TokenStream, item: TokenStream) -> T
         &input,
         quote! {
             #login_id
-            sa_token_core::StpUtil::check_all_roles(&__sa_login_id, &[#(#role_lits),*]).await?;
+            #core::StpUtil::check_all_roles(&__sa_login_id, &[#(#role_lits),*]).await?;
         },
     )
 }

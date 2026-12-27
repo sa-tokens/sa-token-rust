@@ -1,6 +1,6 @@
 //! Nonce replay-protection integration tests.
 //!
-//! 安全契约：TTL 内二次 consume → NonceAlreadyUsed；
+//! 安全契约：TTL 内二次 consume → `NonceAlreadyUsed`；
 //! TTL 过后键过期，允许新窗口（重放窗口 = TTL）。过期用拨存储键，禁止 sleep。
 
 mod common;

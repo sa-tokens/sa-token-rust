@@ -1,4 +1,4 @@
-//! Actix-web 插件：真实 Header / Cookie / Bearer 注入、Extractor 401、path_auth。
+//! Actix-web 插件：真实 Header / Cookie / Bearer 注入、Extractor 401、`path_auth`。
 //!
 //! 过期用灰盒拨钟，禁止 sleep。
 
@@ -7,7 +7,7 @@ mod common;
 use actix_web::{App, HttpResponse, dev::Service, test, web};
 use common::setup;
 use sa_token_core::{StpUtil, router::PathAuthConfig};
-use sa_token_plugin_actix_web_v4::{
+use sa_token_plugin_actix_web::{
     LoginIdExtractor, OptionalSaTokenExtractor, SaTokenLayer, SaTokenMiddleware,
     SaTokenState as ActixState,
 };
@@ -122,7 +122,7 @@ async fn test_optional_extractor_returns_exact_token_when_present() {
     let app = test::init_service(App::new().wrap(SaTokenLayer::new(state)).route(
         "/me",
         web::get().to(|ext: OptionalSaTokenExtractor| async move {
-            HttpResponse::Ok().body(ext.0.map(|t| t.to_string()).unwrap_or_default())
+            HttpResponse::Ok().body(ext.0.map_or_default(|t| t.to_string()))
         }),
     ))
     .await;
@@ -158,7 +158,7 @@ async fn test_login_id_extractor_returns_401_without_token() {
     assert_eq!(resp.status(), 401);
 }
 
-/// 无 path_auth：过期 token 不注入 login_id → LoginIdExtractor 401。
+/// 无 `path_auth`：过期 token 不注入 `login_id` → `LoginIdExtractor` 401。
 #[tokio::test]
 async fn test_login_id_extractor_returns_401_with_expired_token() {
     let mgr = setup::fresh_manager();

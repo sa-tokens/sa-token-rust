@@ -35,20 +35,31 @@ Rule: `need_auth = matches include AND does not match exclude`.
 | Pattern | Meaning |
 |---------|---------|
 | `/**` | All paths |
-| `/api/**` | Prefix `/api` |
+| `/api/**` | `/api` itself and every level below it, but **not** `/apixyz` |
 | `/api/*` | One segment under `/api` (`/api/user` yes, `/api/a/b` no) |
 | `*.html` | Ends with `.html` |
 | `/exact` | Exact match |
+
+The request path is normalised before matching: percent-encoding is decoded, repeated slashes are merged and the trailing slash is dropped. Ambiguity always favours authentication:
+
+- Matching `include` with **either** the raw or the normalised path requires auth; `exclude` only applies when **both** match.
+- Paths with invalid encoding, `.` / `..` segments, or `/` or `\` hidden behind encoding require auth whenever `include` is configured.
+
+::: warning Behaviour change in 0.2.2
+`/api/**` used to match by string prefix and also covered `/apixyz` and `/api-admin`. If you relied on that to protect such paths, they are **no longer protected** after upgrading: add them to `include`. Conversely, `exclude("/public/**")` no longer lets `/public-admin` through.
+:::
 
 ## run_auth_flow
 
 Framework layers share one pipeline:
 
 ```text
-extract_token_from(req, config)
-  → process_auth(path, token, PathAuthConfig?, manager)
-  → create_context → AuthFlowResult
+PendingAuth::extract(&req, &manager, PathAuthConfig?)   sync: credentials and path rules, no storage
+  → authenticate().await                                validates the token, one storage read at most
+  → AuthFlowResult::run(next)                           runs the rest inside the request context
 ```
+
+`run_auth_flow` combines the first two steps. Macros, extractors and `StpUtil` in the handler reuse this result instead of reading storage again; call `StpUtil::recheck_login()` to check anew.
 
 ```rust
 use sa_token_core::router::run_auth_flow;

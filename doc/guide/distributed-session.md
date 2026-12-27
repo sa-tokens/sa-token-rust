@@ -2,6 +2,8 @@
 
 English | [中文](/zh/guide/distributed-session.md)
 
+Distributed sessions live in their own crate, `sa-token-online` (or the `online` feature of the root crate).
+
 `DistributedSessionManager` manages **cross-service business sessions** (attributes, service credentials). It is not online presence, and not an alias for account `SaSession`.
 
 ## Boundary vs Online
@@ -19,7 +21,7 @@ You can use both; keep the responsibilities separate.
 In-memory and `SaStorage` / `SaTokenDao` adapters:
 
 ```rust
-use sa_token_core::{
+use sa_token_online::{
     DistributedSessionManager, InMemoryDistributedStorage, SaStorageDistributedStorage,
 };
 use std::sync::Arc;
@@ -36,7 +38,7 @@ let storage = Arc::new(SaStorageDistributedStorage::from_dao(manager.dao().clone
 ## Manager
 
 ```rust
-use sa_token_core::ServiceCredential;
+use sa_token_online::ServiceCredential;
 use chrono::Utc;
 
 let dsm = DistributedSessionManager::new(
@@ -72,10 +74,14 @@ By login id: `get_sessions_by_login_id`, `delete_all_sessions`, `delete_sessions
 ## Attach to SaTokenManager (optional)
 
 ```rust
-let manager = manager.with_distributed_manager(Arc::new(dsm));
+let dsm = Arc::new(dsm);
+let manager = SaTokenConfig::builder()
+    .storage(storage)
+    .hook(dsm.clone())
+    .try_build()?;
 ```
 
-You can still hold `DistributedSessionManager` directly in application state.
+Once registered, a login creates a session, a token refresh keeps it, and logout or kick-out deletes it. You can also skip this and hold the manager in application state.
 
 ## Related
 

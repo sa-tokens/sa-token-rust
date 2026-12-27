@@ -1,7 +1,14 @@
 //! Tonic 插件：用带/不带 Authorization 的 Request 测 `GrpcServerInterceptor`。
 //!
-//! 禁止只测 `check_permission`；login / add_permission 的 Result 必须断言。
+//! 禁止只测 `check_permission`；login / `add_permission` 的 Result 必须断言。
 //! 过期用灰盒拨钟，禁止 sleep。
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "test helpers fail by panicking"
+)]
 
 mod common;
 
@@ -9,7 +16,7 @@ use common::setup;
 use sa_token_adapter::SaRequest;
 use sa_token_core::router::PathAuthConfig;
 use sa_token_plugin_tonic::{
-    GrpcServerInterceptor, SaTokenGrpcPath, SaTokenLoginId, SaTokenState, TonicCapturedRequest,
+    GrpcServerInterceptor, SaTokenGrpcPath, SaTokenLoginId, SaTokenState, TonicRequestAdapter,
     check_permission, get_login_id_from_request,
 };
 use tonic::Request;
@@ -31,7 +38,7 @@ fn protected_path_config() -> PathAuthConfig {
         ])
 }
 
-/// 构造带 gRPC path 扩展的 Request（Interceptor 依赖 SaTokenGrpcPath）。
+/// 构造带 gRPC path 扩展的 Request（Interceptor 依赖 `SaTokenGrpcPath`）。
 fn grpc_request(path: &str, authorization: Option<&str>) -> Request<()> {
     let mut req = Request::new(());
     req.extensions_mut()
@@ -50,13 +57,9 @@ fn test_captured_request_header_no_debug_quotes() {
     let mut metadata = tonic::metadata::MetadataMap::new();
     metadata.insert("authorization", "Bearer abc123".parse().unwrap());
 
-    let captured = TonicCapturedRequest::from_metadata(
-        &metadata,
-        "/auth.AuthService/GetUserInfo".to_string(),
-        "GRPC",
-    );
+    let captured = TonicRequestAdapter::from_metadata(&metadata, "/auth.AuthService/GetUserInfo");
 
-    let header = captured.get_header("authorization").unwrap();
+    let header = captured.header("authorization").unwrap();
     assert_eq!(header, "Bearer abc123");
     assert!(!header.contains('"'));
 }
@@ -66,11 +69,11 @@ fn test_captured_request_header_case_insensitive() {
     let mut metadata = tonic::metadata::MetadataMap::new();
     metadata.insert("authorization", "Bearer xyz".parse().unwrap());
 
-    let captured = TonicCapturedRequest::from_metadata(&metadata, "/test".to_string(), "GRPC");
+    let captured = TonicRequestAdapter::from_metadata(&metadata, "/test");
 
-    assert_eq!(captured.get_header("Authorization").unwrap(), "Bearer xyz");
-    assert_eq!(captured.get_header("authorization").unwrap(), "Bearer xyz");
-    assert_eq!(captured.get_header("AUTHORIZATION").unwrap(), "Bearer xyz");
+    assert_eq!(captured.header("Authorization").unwrap(), "Bearer xyz");
+    assert_eq!(captured.header("authorization").unwrap(), "Bearer xyz");
+    assert_eq!(captured.header("AUTHORIZATION").unwrap(), "Bearer xyz");
 }
 
 #[tokio::test]

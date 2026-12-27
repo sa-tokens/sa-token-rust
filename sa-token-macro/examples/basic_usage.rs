@@ -3,14 +3,23 @@
 //! sa-token-macro 基础使用示例
 //!
 //! In a Web app, public routes must use `PathAuthConfig::exclude`.
-//! `#[sa_ignore]` only skips macro-inserted StpUtil checks — it does not skip middleware.
+//! `#[sa_ignore]` only skips macro-inserted `StpUtil` checks — it does not skip middleware.
 //! 在 Web 应用中，公开路由请用 `PathAuthConfig::exclude`。
-//! `#[sa_ignore]` 只跳过宏插入的 StpUtil 检查，不会跳过中间件。
+//! `#[sa_ignore]` 只跳过宏插入的 `StpUtil` 检查，不会跳过中间件。
 
-#![allow(clippy::print_stdout, clippy::print_stderr)]
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::unused_async,
+    reason = "demo handlers print and have nothing to await"
+)]
 
 use sa_token_core::SaTokenResult;
-use sa_token_macro::*;
+use sa_token_macro::{
+    sa_check_disable, sa_check_login, sa_check_or, sa_check_permission, sa_check_permissions_and,
+    sa_check_permissions_or, sa_check_role, sa_check_roles_and, sa_check_roles_or, sa_check_safe,
+    sa_ignore,
+};
 
 // ============ 登录检查示例 ============
 
@@ -23,22 +32,20 @@ async fn user_info() -> SaTokenResult<String> {
 
 #[sa_check_permission("user:read")]
 async fn get_user(id: u64) -> SaTokenResult<String> {
-    Ok(format!("Get user {} - requires user:read permission", id))
+    Ok(format!("Get user {id} - requires user:read permission"))
 }
 
 #[sa_check_permission("user:write")]
 async fn update_user(id: u64, name: String) -> SaTokenResult<String> {
     Ok(format!(
-        "Update user {} to {} - requires user:write permission",
-        id, name
+        "Update user {id} to {name} - requires user:write permission"
     ))
 }
 
 #[sa_check_permission("user:delete")]
 async fn delete_user(id: u64) -> SaTokenResult<String> {
     Ok(format!(
-        "Delete user {} - requires user:delete permission",
-        id
+        "Delete user {id} - requires user:delete permission"
     ))
 }
 
@@ -52,8 +59,7 @@ async fn admin_panel() -> SaTokenResult<String> {
 #[sa_check_role("moderator")]
 async fn moderate_content(content_id: u64) -> SaTokenResult<String> {
     Ok(format!(
-        "Moderate content {} - requires moderator role",
-        content_id
+        "Moderate content {content_id} - requires moderator role"
     ))
 }
 
@@ -160,7 +166,7 @@ impl UserController {
     // 公开接口
     #[sa_ignore]
     async fn register(username: String) -> String {
-        format!("Register user: {} - public", username)
+        format!("Register user: {username} - public")
     }
 
     // 需要登录
@@ -172,7 +178,7 @@ impl UserController {
     // 需要特定权限
     #[sa_check_permission("user:update_profile")]
     async fn update_profile(data: String) -> SaTokenResult<String> {
-        Ok(format!("Update profile: {} - requires permission", data))
+        Ok(format!("Update profile: {data} - requires permission"))
     }
 
     // 需要管理员角色

@@ -1,13 +1,19 @@
 // Author: 金书记
 //
-// Path-based authentication router module
-// 基于路径的鉴权路由模块
+//! 路径规则与请求鉴权流程，所有 Web 插件共用。
+//! Path rules and the request authentication flow shared by every web plugin.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use sa_token_adapter::context::SaRequest;
 
 use crate::config::SaTokenConfig;
+pub use crate::context::AuthFailureKind;
+use crate::context::{RequestAuthMeta, SaTokenContext};
+use crate::error::SaTokenResult;
+use crate::manager::SaTokenManager;
+use crate::token::{TokenInfo, TokenValue};
 use crate::token_io;
 
 type LoginIdValidator = Arc<dyn Fn(&str) -> bool + Send + Sync>;
@@ -21,7 +27,7 @@ type LoginIdValidator = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 ///
 /// # Patterns Supported
 /// - `/**`: Match all paths
-/// - `/api/**`: Match all paths starting with `/api/`
+/// - `/api/**`: Match `/api` and everything below it, by path segment: `/apixyz` does not match
 /// - `/api/*`: Match single-level paths under `/api/`
 /// - `*.html`: Match paths ending with `.html`
 /// - `/exact`: Exact match
@@ -32,35 +38,114 @@ type LoginIdValidator = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 /// assert!(match_path("/api/user", "/api/**"));
 /// assert!(match_path("/api/user", "/api/*"));
 /// assert!(!match_path("/api/user/profile", "/api/*"));
+/// assert!(!match_path("/apixyz", "/api/**"));
 /// ```
+#[must_use]
 pub fn match_path(path: &str, pattern: &str) -> bool {
-    if pattern == "/**" {
-        return true;
-    }
-    if let Some(prefix) = pattern.strip_suffix("/**") {
-        return path.starts_with(prefix);
-    }
-    if let Some(suffix) = pattern.strip_prefix("*") {
-        return path.ends_with(suffix);
-    }
-    // `/*`: single path segment after prefix (e.g. `/api/*` matches `/api/user`, not `/api/a/b`).
-    // `/*`：前缀后仅一层路径段（如 `/api/*` 匹配 `/api/user`，不匹配 `/api/a/b`）。
-    if let Some(prefix) = pattern.strip_suffix("/*") {
-        if !path.starts_with(prefix) {
-            return false;
+    PathPattern::parse(pattern).matches(path)
+}
+
+/// 预先解析的路径模式，匹配时不分配内存。
+/// A pre-parsed path pattern; matching never allocates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PathPattern<'a> {
+    /// `/**`
+    All,
+    /// `/api/**` → `/api`
+    Subtree(Cow<'a, str>),
+    /// `*.html` → `.html`
+    Suffix(Cow<'a, str>),
+    /// `/api/*` → `/api`
+    Children(Cow<'a, str>),
+    Exact(Cow<'a, str>),
+}
+
+impl<'a> PathPattern<'a> {
+    fn parse(pattern: &'a str) -> Self {
+        if pattern == "/**" {
+            Self::All
+        } else if let Some(prefix) = pattern.strip_suffix("/**") {
+            Self::Subtree(Cow::Borrowed(prefix))
+        } else if let Some(suffix) = pattern.strip_prefix('*') {
+            Self::Suffix(Cow::Borrowed(suffix))
+        } else if let Some(prefix) = pattern.strip_suffix("/*") {
+            Self::Children(Cow::Borrowed(prefix))
+        } else {
+            Self::Exact(Cow::Borrowed(pattern))
         }
-        let rest = &path[prefix.len()..];
-        if rest.is_empty() || rest == "/" {
-            return true;
-        }
-        let rest = rest.trim_start_matches('/');
-        return !rest.contains('/');
     }
-    path == pattern
+
+    fn into_owned(self) -> PathPattern<'static> {
+        let own = |s: Cow<'a, str>| Cow::Owned(s.into_owned());
+        match self {
+            Self::All => PathPattern::All,
+            Self::Subtree(s) => PathPattern::Subtree(own(s)),
+            Self::Suffix(s) => PathPattern::Suffix(own(s)),
+            Self::Children(s) => PathPattern::Children(own(s)),
+            Self::Exact(s) => PathPattern::Exact(own(s)),
+        }
+    }
+
+    fn matches(&self, path: &str) -> bool {
+        // 前缀之后必须是路径边界，否则 `/public/**` 会放行 `/public-admin`。
+        // The prefix must end at a segment boundary, or `/public/**` would also
+        // cover `/public-admin`.
+        let below = |prefix: &str| {
+            path.strip_prefix(prefix)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        match self {
+            Self::All => true,
+            Self::Subtree(prefix) => below(prefix).is_some(),
+            Self::Suffix(suffix) => path.ends_with(suffix.as_ref()),
+            Self::Children(prefix) => {
+                below(prefix).is_some_and(|rest| !rest.trim_start_matches('/').contains('/'))
+            }
+            Self::Exact(exact) => path == exact,
+        }
+    }
+}
+
+/// 规范化请求路径：解码百分号编码、合并重复斜杠、去掉末尾斜杠。
+///
+/// 无法得到唯一含义的路径返回 `None`：编码无效、解码后多出斜杠或反斜杠、
+/// 含 `.` / `..` 段。各框架对它们的路由方式不同，调用方应按需要鉴权处理。
+///
+/// Normalise a request path: percent-decode it, collapse repeated slashes and drop
+/// the trailing one. Ambiguous paths yield `None` — invalid encoding, separators
+/// hidden behind encoding, `.` / `..` segments — because frameworks route them
+/// differently; callers must treat those as requiring authentication.
+fn normalize_path(path: &str) -> Option<Cow<'_, str>> {
+    let decoded = if path.contains('%') {
+        let decoded = urlencoding::decode(path).ok()?;
+        if decoded.matches('/').count() != path.matches('/').count() {
+            return None;
+        }
+        decoded
+    } else {
+        Cow::Borrowed(path)
+    };
+    if decoded.contains('\\') || decoded.split('/').any(|seg| seg == "." || seg == "..") {
+        return None;
+    }
+    let trailing_slash = decoded.len() > 1 && decoded.ends_with('/');
+    if !trailing_slash && !decoded.contains("//") {
+        return Some(decoded);
+    }
+    let mut out = String::with_capacity(decoded.len());
+    for segment in decoded.split('/').filter(|seg| !seg.is_empty()) {
+        out.push('/');
+        out.push_str(segment);
+    }
+    if out.is_empty() {
+        out.push('/');
+    }
+    Some(Cow::Owned(out))
 }
 
 /// Check if path matches any pattern in the list
 /// 检查路径是否匹配列表中的任意模式
+#[must_use]
 pub fn match_any(path: &str, patterns: &[&str]) -> bool {
     patterns.iter().any(|p| match_path(path, p))
 }
@@ -68,8 +153,12 @@ pub fn match_any(path: &str, patterns: &[&str]) -> bool {
 /// Determine if authentication is needed for a path
 /// 判断路径是否需要鉴权
 ///
+/// 按字面匹配，不做路径规范化；处理真实请求请用 [`PathAuthConfig::check`]。
+/// Literal matching without normalisation; use [`PathAuthConfig::check`] for requests.
+///
 /// Returns `true` if path matches include patterns but not exclude patterns
 /// 如果路径匹配包含模式但不匹配排除模式，返回 `true`
+#[must_use]
 pub fn need_auth(path: &str, include: &[&str], exclude: &[&str]) -> bool {
     match_any(path, include) && !match_any(path, exclude)
 }
@@ -83,10 +172,10 @@ pub fn need_auth(path: &str, include: &[&str], exclude: &[&str]) -> bool {
 pub struct PathAuthConfig {
     /// Paths that require authentication (include patterns)
     /// 需要鉴权的路径（包含模式）
-    include: Vec<String>,
+    include: Vec<PathPattern<'static>>,
     /// Paths excluded from authentication (exclude patterns)
     /// 排除鉴权的路径（排除模式）
-    exclude: Vec<String>,
+    exclude: Vec<PathPattern<'static>>,
     /// Optional login ID validator function
     /// 可选的登录ID验证函数
     validator: Option<LoginIdValidator>,
@@ -105,6 +194,7 @@ impl std::fmt::Debug for PathAuthConfig {
 impl PathAuthConfig {
     /// Create a new path authentication configuration
     /// 创建新的路径鉴权配置
+    #[must_use]
     pub fn new() -> Self {
         Self {
             include: Vec::new(),
@@ -116,20 +206,25 @@ impl PathAuthConfig {
 
     /// Set paths that require authentication
     /// 设置需要鉴权的路径
+    #[must_use]
+    #[expect(clippy::needless_pass_by_value, reason = "public API signature")]
     pub fn include(mut self, patterns: Vec<String>) -> Self {
-        self.include = patterns;
+        self.include = Self::compile(&patterns);
         self
     }
 
     /// Set paths excluded from authentication
     /// 设置排除鉴权的路径
+    #[must_use]
+    #[expect(clippy::needless_pass_by_value, reason = "public API signature")]
     pub fn exclude(mut self, patterns: Vec<String>) -> Self {
-        self.exclude = patterns;
+        self.exclude = Self::compile(&patterns);
         self
     }
 
     /// Set a custom login ID validator function
     /// 设置自定义的登录ID验证函数
+    #[must_use]
     pub fn validator<F>(mut self, f: F) -> Self
     where
         F: Fn(&str) -> bool + Send + Sync + 'static,
@@ -140,21 +235,43 @@ impl PathAuthConfig {
 
     /// 设置 exclude 路径是否做软登录校验（默认 true）
     /// Whether exclude paths still hit storage for soft login (default `true`).
+    #[must_use]
     pub fn check_token_on_exclude(mut self, enabled: bool) -> Self {
         self.check_token_on_exclude = enabled;
         self
     }
 
+    fn compile(patterns: &[String]) -> Vec<PathPattern<'static>> {
+        patterns
+            .iter()
+            .map(|p| PathPattern::parse(p).into_owned())
+            .collect()
+    }
+
     /// Check if a path requires authentication
     /// 检查路径是否需要鉴权
+    ///
+    /// 有歧义时一律偏向鉴权：原始路径与规范化路径**任一**命中 include 即需要鉴权，
+    /// **两者都**命中 exclude 才放行；无法规范化的路径在配置了 include 时需要鉴权。
+    ///
+    /// Ambiguity always favours authentication: matching include with either the raw
+    /// or the normalised path is enough, while exclude must match both. A path that
+    /// cannot be normalised requires authentication whenever include is configured.
+    #[must_use]
     pub fn check(&self, path: &str) -> bool {
-        let inc: Vec<&str> = self.include.iter().map(|s| s.as_str()).collect();
-        let exc: Vec<&str> = self.exclude.iter().map(|s| s.as_str()).collect();
-        need_auth(path, &inc, &exc)
+        let Some(normalized) = normalize_path(path) else {
+            return !self.include.is_empty();
+        };
+        let hit = |patterns: &[PathPattern<'_>], p: &str| patterns.iter().any(|m| m.matches(p));
+        let raw_differs = normalized != path;
+
+        let included = hit(&self.include, &normalized) || (raw_differs && hit(&self.include, path));
+        included && !(hit(&self.exclude, &normalized) && (!raw_differs || hit(&self.exclude, path)))
     }
 
     /// Validate a login ID using the configured validator
     /// 使用配置的验证器验证登录ID
+    #[must_use]
     pub fn validate_login_id(&self, login_id: &str) -> bool {
         self.validator.as_ref().is_none_or(|v| v(login_id))
     }
@@ -166,269 +283,281 @@ impl Default for PathAuthConfig {
     }
 }
 
-use crate::context::{RequestAuthMeta, SaTokenContext};
-use crate::{SaTokenManager, TokenValue, token::TokenInfo};
-
-/// 鉴权失败分类：区分「未登录」与「存储挂了」
-/// Auth failure kind: distinguish missing/invalid token from storage outage.
-#[derive(Debug, Clone)]
-pub enum AuthFailureKind {
-    /// 请求未携带 token | Request has no token
-    MissingToken,
-    /// token 无效 / 过期 / 冻结 / 踢下线 / validator 失败等
-    /// Token invalid, expired, frozen, kicked, or validator rejected
-    InvalidToken,
-    /// Redis 等存储瞬时不可用 | Storage temporarily unavailable
-    StorageUnavailable(String),
-}
-
-/// Authentication result after processing
-/// 处理后的鉴权结果
+/// 处理后的鉴权结果 | Outcome of authenticating a request
+#[derive(Debug)]
 pub struct AuthResult {
-    /// Whether authentication is required for this path
-    /// 此路径是否需要鉴权
+    /// 路径规则是否要求登录 | Whether the path rules require a login
     pub need_auth: bool,
-    /// Extracted token value
-    /// 提取的token值
+    /// 请求携带的 token | Token sent with the request
     pub token: Option<TokenValue>,
-    /// Token information if valid
-    /// 如果有效则包含token信息
-    pub token_info: Option<TokenInfo>,
-    /// Whether the token is valid
-    /// token是否有效
+    /// 校验通过时的 token 信息 | Token info when validation succeeded
+    pub token_info: Option<Arc<TokenInfo>>,
+    /// token 是否有效 | Whether the token is valid
     pub is_valid: bool,
-    /// 失败原因；成功为 None | Failure reason; `None` on success
+    /// 失败原因；成功或尚未校验时为 `None` | Failure reason; `None` on success or before validation
     pub failure: Option<AuthFailureKind>,
 }
 
-impl std::fmt::Debug for AuthResult {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AuthResult { .. }")
-    }
-}
-
 impl AuthResult {
-    /// 路径需要登录且确认为鉴权失败（非存储故障）→ 绑定层应 401
-    /// Path requires login and failure is auth (not storage) → binding should 401
+    /// 需要登录而没有登录，应返回 401 | A login is required but missing: respond 401
+    #[must_use]
     pub fn should_reject(&self) -> bool {
-        if !self.need_auth || self.is_valid {
-            return false;
-        }
-        match &self.failure {
-            Some(AuthFailureKind::StorageUnavailable(_)) => false,
-            Some(AuthFailureKind::MissingToken | AuthFailureKind::InvalidToken) => true,
-            None => true,
-        }
+        self.need_auth && !self.is_valid && !self.should_service_unavailable()
     }
 
-    /// 路径需要登录但存储不可用 → 绑定层应 503
-    /// Path requires login but storage is down → binding should 503
+    /// 需要登录但存储不可用，应返回 503 | A login is required but storage is down: respond 503
+    #[must_use]
     pub fn should_service_unavailable(&self) -> bool {
         self.need_auth && matches!(self.failure, Some(AuthFailureKind::StorageUnavailable(_)))
     }
 
-    /// Get the login ID from token info
-    /// 从token信息中获取登录ID
+    /// 已登录的账号 ID | Login id when logged in
+    #[must_use]
     pub fn login_id(&self) -> Option<&str> {
         self.token_info.as_ref().map(|t| t.login_id.as_ref())
     }
 }
 
-/// Process authentication for a request path (single `load_and_touch`).
-/// 处理请求路径的鉴权（单次 `load_and_touch`）。
-///
-/// # Arguments
-/// - `path`: The request path
-/// - `token_str`: Optional token string from request
-/// - `config`: Path authentication configuration
-/// - `manager`: SaTokenManager instance
-pub async fn process_auth(
-    path: &str,
-    token_str: Option<String>,
-    config: &PathAuthConfig,
-    manager: &SaTokenManager,
-) -> AuthResult {
-    let need_auth = config.check(path);
-    let token = token_str.map(TokenValue::new);
-
-    // exclude 且配置为跳过校验：不打存储
-    if !need_auth && !config.check_token_on_exclude {
-        return AuthResult {
-            need_auth,
-            token,
-            token_info: None,
-            is_valid: false,
-            failure: None,
-        };
-    }
-
-    let (mut is_valid, token_info, mut failure) = match &token {
-        None => (false, None, Some(AuthFailureKind::MissingToken)),
-        Some(t) => match manager.load_and_touch(t).await {
-            Ok(info) => (true, Some(info), None),
-            Err(e) if e.is_storage_error() => (
-                false,
-                None,
-                Some(AuthFailureKind::StorageUnavailable(e.to_string())),
-            ),
-            Err(_) => (false, None, Some(AuthFailureKind::InvalidToken)),
-        },
-    };
-
-    // 仅强制鉴权路径跑自定义 login_id 校验
-    if need_auth && is_valid {
-        let ok = token_info
-            .as_ref()
-            .is_some_and(|info| config.validate_login_id(info.login_id.as_ref()));
-        if !ok {
-            is_valid = false;
-            failure = Some(AuthFailureKind::InvalidToken);
-        }
-    }
-
-    AuthResult {
-        need_auth,
-        token,
-        token_info,
-        is_valid,
-        failure,
-    }
-}
-
-/// 从鉴权结果创建 SaTokenContext（共享 Arc Inner，供 scope 内 switch_to 突变）
-///
-/// Create `SaTokenContext` from auth result (shared Arc Inner for `switch_to` mutations inside scope).
-pub fn create_context(result: &AuthResult, auth_meta: RequestAuthMeta) -> SaTokenContext {
-    let mut builder = SaTokenContext::builder().auth_meta(auth_meta);
-    if let (Some(token), Some(info)) = (&result.token, &result.token_info) {
-        builder = builder
-            .token(token.clone())
-            .token_info(Arc::new(info.clone()))
-            .login_id(info.login_id.as_ref());
-    }
-    builder.build()
-}
-
-/// Backward-compatible extract: all read flags true, no custom prefix.
-/// 兼容旧签名：读取开关全开、无自定义前缀。
+/// 从请求提取 token，读取方式全开、无自定义前缀。
+/// Extract a token from a request with every source enabled and no custom prefix.
 pub fn extract_token<R: SaRequest>(req: &R, token_name: &str) -> Option<String> {
-    let cfg = SaTokenConfig {
-        token_name: token_name.to_string(),
-        ..SaTokenConfig::default()
-    };
+    let mut cfg = SaTokenConfig::default();
+    cfg.token.name = token_name.to_string();
     token_io::read_token(req, &cfg)
 }
 
-/// Extract using the live manager config (`is_read_*` / `token_prefix`).
-/// 使用当前 Manager 配置抽取（尊重 `is_read_*` / `token_prefix`）。
+/// 按配置从请求提取 token | Extract a token from a request as configured
 pub fn extract_token_from<R: SaRequest>(req: &R, config: &SaTokenConfig) -> Option<String> {
     token_io::read_token(req, config)
 }
 
-/// Outcome of [`run_auth_flow`]; bindings copy token/login_id/context into framework-specific storage (extensions, depot, etc.).
-/// [`run_auth_flow`] 的返回结果；各框架绑定把 token / login_id / context 写入自身存储（extensions、Depot 等）。
-pub struct AuthFlowResult {
-    /// Path rules + validation summary. | 路径规则与校验摘要。
-    pub auth: AuthResult,
-    /// Login id when token is valid. | 登录 id（token 有效时）。
-    pub login_id: Option<String>,
-    /// Parsed token value when present. | 解析后的 token（若有）。
-    pub token: Option<TokenValue>,
-    /// Request-scoped context for `StpUtil` / handlers. | 请求级上下文，供 `StpUtil` / 处理器使用。
-    pub context: SaTokenContext,
+/// 已从请求中取出凭证、尚未校验的鉴权流程。不再借用请求，可以跨 `.await` 持有。
+/// An authentication whose credentials were taken from the request but not validated yet. It
+/// no longer borrows the request and may be held across `.await`.
+#[must_use = "call `authenticate` to continue"]
+pub struct PendingAuth {
+    manager: SaTokenManager,
+    token: Option<TokenValue>,
+    meta: RequestAuthMeta,
+    need_auth: bool,
+    validate_now: bool,
+    validator: Option<LoginIdValidator>,
 }
 
-impl std::fmt::Debug for AuthFlowResult {
+impl std::fmt::Debug for PendingAuth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("AuthFlowResult { .. }")
+        f.debug_struct("PendingAuth")
+            .field("need_auth", &self.need_auth)
+            .field("has_token", &self.token.is_some())
+            .finish_non_exhaustive()
     }
 }
 
+impl PendingAuth {
+    /// 同步取出凭证并判定路径规则，不访问存储。
+    ///
+    /// `path_config` 为 `None` 时任何路径都不要求登录。
+    ///
+    /// Take the credentials and evaluate the path rules, synchronously and without touching
+    /// storage. No path requires a login when `path_config` is `None`.
+    pub fn extract<R: SaRequest>(
+        req: &R,
+        manager: &SaTokenManager,
+        path_config: Option<&PathAuthConfig>,
+    ) -> Self {
+        let config = manager.config();
+        let need_auth = path_config.is_some_and(|rules| rules.check(&req.path()));
+        Self {
+            token: extract_token_from(req, config).map(TokenValue::new),
+            meta: RequestAuthMeta::from_request(req, &config.guard.same_token_header),
+            need_auth,
+            validate_now: need_auth || path_config.is_none_or(|rules| rules.check_token_on_exclude),
+            validator: path_config
+                .filter(|_| need_auth)
+                .and_then(|rules| rules.validator.clone()),
+            manager: manager.clone(),
+        }
+    }
+
+    /// 校验凭证并建立上下文。关闭了 `check_token_on_exclude` 的排除路径在这里跳过校验，
+    /// 之后首次用到登录态时才进行。
+    ///
+    /// Validate the credentials and build the context. Excluded paths skip this when
+    /// `check_token_on_exclude` is off; the token is then validated when a login is first
+    /// needed.
+    pub async fn authenticate(self) -> AuthFlowResult {
+        let outcome = match &self.token {
+            None => Some(Err(AuthFailureKind::MissingToken)),
+            Some(_) if !self.validate_now => None,
+            Some(token) => Some(
+                self.manager
+                    .authenticate(token)
+                    .await
+                    .map_err(AuthFailureKind::from)
+                    .and_then(|info| match &self.validator {
+                        Some(accepts) if !accepts(&info.login_id) => {
+                            Err(AuthFailureKind::InvalidToken)
+                        }
+                        _ => Ok(info),
+                    }),
+            ),
+        };
+        let auth = AuthResult {
+            need_auth: self.need_auth,
+            token: self.token.clone(),
+            token_info: outcome.as_ref().and_then(|o| o.as_ref().ok().cloned()),
+            is_valid: matches!(outcome, Some(Ok(_))),
+            failure: outcome.as_ref().and_then(|o| o.as_ref().err().cloned()),
+        };
+        let mut context = SaTokenContext::builder()
+            .manager(self.manager)
+            .auth_meta(self.meta)
+            .outcome(outcome);
+        if let Some(token) = &self.token {
+            context = context.token(token.clone());
+        }
+        AuthFlowResult {
+            login_id: auth.login_id().map(str::to_string),
+            token: self.token,
+            context: context.build(),
+            auth,
+        }
+    }
+}
+
+/// [`run_auth_flow`] 的结果 | Outcome of [`run_auth_flow`]
+#[derive(Debug)]
+pub struct AuthFlowResult {
+    /// 路径规则与校验摘要 | Path rules and validation summary
+    pub auth: AuthResult,
+    /// 已登录的账号 ID | Login id when logged in
+    pub login_id: Option<String>,
+    /// 请求携带的 token | Token sent with the request
+    pub token: Option<TokenValue>,
+    /// 请求上下文 | Request context
+    pub context: SaTokenContext,
+}
+
 impl AuthFlowResult {
-    /// `true` if the binding should respond **401** (path requires auth but token missing or invalid).
-    /// 若路径要求鉴权但 token 缺失或无效，绑定层应返回 **401**，则返回 `true`。
+    /// 见 [`AuthResult::should_reject`] | See [`AuthResult::should_reject`]
+    #[must_use]
     pub fn should_reject(&self) -> bool {
         self.auth.should_reject()
     }
 
-    /// `true` if the binding should respond **503** (path requires auth but storage is unavailable).
-    /// 若路径要求鉴权但存储不可用，绑定层应返回 **503**，则返回 `true`。
+    /// 见 [`AuthResult::should_service_unavailable`]
+    /// See [`AuthResult::should_service_unavailable`]
+    #[must_use]
     pub fn should_service_unavailable(&self) -> bool {
         self.auth.should_service_unavailable()
     }
 
-    /// Run `fut` with [`SaTokenContext::scope`] using this flow's [`AuthFlowResult::context`] (await-safe).
-    /// 用本流的 [`AuthFlowResult::context`] 调用 [`SaTokenContext::scope`] 执行 `fut`（可跨 await）。
-    ///
-    /// Context 内部可变：scope 后 `switch_to` 可就地突变共享 Arc。
-    /// 同时建立授权快照：B2 特性，请求级权限缓存。
-    ///
-    /// Context is internally mutable: `switch_to` can mutate shared Arc in-place after scope.
-    /// Also establishes authz snapshot (B2 feature, request-level permission cache).
-    pub async fn run<F, R>(self, fut: F) -> R
-    where
-        F: Future<Output = R>,
-    {
+    /// 见 [`SaTokenContext::require_permission`] | See [`SaTokenContext::require_permission`]
+    pub async fn check_permission(&self, permission: &str) -> SaTokenResult<()> {
+        self.context.require_permission(permission).await
+    }
+
+    /// 见 [`SaTokenContext::require_role`] | See [`SaTokenContext::require_role`]
+    pub async fn check_role(&self, role: &str) -> SaTokenResult<()> {
+        self.context.require_role(role).await
+    }
+
+    /// 在请求上下文中运行 `fut` | Run `fut` inside the request context
+    pub async fn run<F: Future>(self, fut: F) -> F::Output {
         SaTokenContext::scope(self.context, fut).await
     }
 }
 
-/// Full auth pipeline: [`extract_token_from`] → optional [`PathAuthConfig`] via [`process_auth`], else default check → [`create_context`].
-/// 完整鉴权流水线：[`extract_token_from`] → 若有 [`PathAuthConfig`] 则 [`process_auth`]，否则默认校验 → [`create_context`]。
+/// 完整的鉴权流程：[`PendingAuth::extract`] 之后 [`PendingAuth::authenticate`]。
 ///
-/// Pass `path_config: None` for “validate token if present, no path-based reject”.
-/// `path_config` 为 `None` 时表示：有 token 则校验并填上下文，不按路径规则拒绝。
-pub async fn run_auth_flow<R: SaRequest>(
+/// 凭证在调用时就已取出，返回的 future 不读取请求。适配器借用了请求、而 future 需要活得更久时，
+/// 请分两步调用。
+///
+/// The whole flow, [`PendingAuth::extract`] followed by [`PendingAuth::authenticate`]. The
+/// credentials are taken when this is called; the returned future does not read the request.
+/// Call the two steps separately if the adapter borrows the request and the future must
+/// outlive it.
+pub fn run_auth_flow<R: SaRequest>(
     req: &R,
     manager: &SaTokenManager,
     path_config: Option<&PathAuthConfig>,
-) -> AuthFlowResult {
-    let token_str = extract_token_from(req, &manager.config);
-    let path = req.get_path();
-    let auth_meta = RequestAuthMeta::from_request(req, manager.config.same_token_header.as_str());
+) -> impl Future<Output = AuthFlowResult> + Send + use<R> {
+    PendingAuth::extract(req, manager, path_config).authenticate()
+}
 
-    let (auth, ctx) = match path_config {
-        Some(cfg) => {
-            // Path-based rules: may set need_auth / should_reject / should_service_unavailable.
-            // 基于路径的规则：可产生 need_auth / should_reject / should_service_unavailable。
-            let auth = process_auth(path.as_str(), token_str.clone(), cfg, manager).await;
-            let ctx = create_context(&auth, auth_meta);
-            (auth, ctx)
-        }
-        None => {
-            // 无路径配置：有 token 则单次校验并注入；永不 reject / 503
-            let token = token_str.map(TokenValue::new);
-            let (is_valid, token_info, failure) = if let Some(ref t) = token {
-                match manager.load_and_touch(t).await {
-                    Ok(info) => (true, Some(info), None),
-                    Err(e) if e.is_storage_error() => (
-                        false,
-                        None,
-                        Some(AuthFailureKind::StorageUnavailable(e.to_string())),
-                    ),
-                    Err(_) => (false, None, Some(AuthFailureKind::InvalidToken)),
-                }
-            } else {
-                (false, None, Some(AuthFailureKind::MissingToken))
-            };
-            let auth = AuthResult {
-                need_auth: false,
-                token: token.clone(),
-                token_info,
-                is_valid,
-                failure,
-            };
-            let ctx = create_context(&auth, auth_meta);
-            (auth, ctx)
-        }
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let login_id = auth.login_id().map(str::to_string);
-    let token = auth.token.clone();
-    AuthFlowResult {
-        auth,
-        login_id,
-        token,
-        context: ctx,
+    fn config(include: &[&str], exclude: &[&str]) -> PathAuthConfig {
+        let own = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect();
+        PathAuthConfig::new()
+            .include(own(include))
+            .exclude(own(exclude))
+    }
+
+    #[test]
+    fn wildcards_stop_at_segment_boundaries() {
+        for pattern in ["/api/**", "/api/*"] {
+            assert!(match_path("/api", pattern));
+            assert!(match_path("/api/user", pattern));
+            assert!(!match_path("/apixyz", pattern));
+            assert!(!match_path("/api-admin/x", pattern));
+        }
+    }
+
+    #[test]
+    fn exclude_does_not_leak_to_sibling_prefixes() {
+        let cfg = config(&["/**"], &["/public/**", "/login"]);
+        assert!(!cfg.check("/public"));
+        assert!(!cfg.check("/public/a/b"));
+        assert!(!cfg.check("/login"));
+        assert!(cfg.check("/public-admin/x"));
+    }
+
+    #[test]
+    fn ambiguous_paths_require_auth() {
+        let cfg = config(&["/**"], &["/public/**"]);
+        for path in [
+            "/public/../admin",
+            "/public/./x",
+            "/public/%2e%2e/admin",
+            "/public/%2E./admin",
+            "/public/..%2fadmin",
+            "/public/a%2Fb",
+            "/public/a%5Cb",
+            "/public/%ff",
+            "//public/x",
+            "/%70ublic/x",
+        ] {
+            assert!(cfg.check(path), "{path} must require auth");
+        }
+    }
+
+    #[test]
+    fn include_cannot_be_bypassed_by_rewriting_the_path() {
+        let cfg = config(&["/admin", "/api/**"], &[]);
+        for path in [
+            "/admin/",
+            "//admin",
+            "/%61dmin",
+            "//api//x",
+            "/api/",
+            "/x/../admin",
+        ] {
+            assert!(cfg.check(path), "{path} must require auth");
+        }
+        assert!(!cfg.check("/other"));
+    }
+
+    #[test]
+    fn encoded_non_ascii_paths_match_plain_patterns() {
+        let cfg = config(&["/用户/**"], &[]);
+        assert!(cfg.check("/%E7%94%A8%E6%88%B7/1"));
+    }
+
+    #[test]
+    fn no_include_means_no_path_requires_auth() {
+        assert!(!config(&[], &[]).check("/a/../b"));
     }
 }

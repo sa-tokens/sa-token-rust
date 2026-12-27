@@ -8,6 +8,7 @@ use syn::{ItemFn, parse_macro_input};
 use crate::utils::expand_checked_fn;
 
 pub(crate) fn sa_check_safe_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let service = if attr.is_empty() {
         syn::LitStr::new("", proc_macro2::Span::call_site())
     } else {
@@ -17,7 +18,7 @@ pub(crate) fn sa_check_safe_impl(attr: TokenStream, item: TokenStream) -> TokenS
     expand_checked_fn(
         &input,
         quote! {
-            sa_token_core::StpUtil::check_safe(#service).await?;
+            #core::StpUtil::check_safe(#service).await?;
         },
     )
 }

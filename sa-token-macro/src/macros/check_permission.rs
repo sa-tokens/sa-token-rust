@@ -28,7 +28,7 @@ impl Parse for PermAttr {
             if !input.is_empty() {
                 return Err(input.error("unexpected tokens after permission string"));
             }
-            return Ok(PermAttr::Simple(lit));
+            return Ok(Self::Simple(lit));
         }
         let mut value: Option<LitStr> = None;
         let mut or_role: Option<LitStr> = None;
@@ -51,17 +51,18 @@ impl Parse for PermAttr {
             }
         }
         let value = value.ok_or_else(|| input.error("missing value = \"permission\""))?;
-        Ok(PermAttr::Named { value, or_role })
+        Ok(Self::Named { value, or_role })
     }
 }
 
 pub(crate) fn sa_check_permission_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let core = crate::utils::core_path();
     let perm_attr = parse_macro_input!(attr as PermAttr);
     let input = parse_macro_input!(item as ItemFn);
 
     let (perm_value, or_role) = match &perm_attr {
         PermAttr::Simple(l) => (l.value(), None),
-        PermAttr::Named { value, or_role } => (value.value(), or_role.as_ref().map(|l| l.value())),
+        PermAttr::Named { value, or_role } => (value.value(), or_role.as_ref().map(LitStr::value)),
     };
     if perm_value.trim().is_empty() {
         return syn::Error::new_spanned(&input.sig.ident, "Permission identifier cannot be empty")
@@ -73,17 +74,17 @@ pub(crate) fn sa_check_permission_impl(attr: TokenStream, item: TokenStream) -> 
     let check_code = if let Some(role) = or_role {
         quote! {
             #login_id
-            let __sa_perm_ok = sa_token_core::StpUtil::check_permission(&__sa_login_id, #perm_value)
+            let __sa_perm_ok = #core::StpUtil::check_permission(&__sa_login_id, #perm_value)
                 .await
                 .is_ok();
             if !__sa_perm_ok {
-                sa_token_core::StpUtil::check_role(&__sa_login_id, #role).await?;
+                #core::StpUtil::check_role(&__sa_login_id, #role).await?;
             }
         }
     } else {
         quote! {
             #login_id
-            sa_token_core::StpUtil::check_permission(&__sa_login_id, #perm_value).await?;
+            #core::StpUtil::check_permission(&__sa_login_id, #perm_value).await?;
         }
     };
 

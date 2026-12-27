@@ -22,7 +22,7 @@ impl TokenGenerator {
         config: &SaTokenConfig,
         login_id: &str,
     ) -> SaTokenResult<TokenValue> {
-        match config.token_style {
+        match config.token.style {
             TokenStyle::Uuid => Ok(Self::generate_uuid()),
             TokenStyle::SimpleUuid => Ok(Self::generate_simple_uuid()),
             TokenStyle::Random32 => Self::generate_random_csprng(32),
@@ -35,13 +35,13 @@ impl TokenGenerator {
         }
     }
 
-    /// Generate token with login_id and extra data | 根据配置生成带有额外数据的 token
+    /// Generate token with `login_id` and extra data | 根据配置生成带有额外数据的 token
     pub fn generate_with_login_id_and_extra(
         config: &SaTokenConfig,
         login_id: &str,
         extra_data: &serde_json::Value,
     ) -> SaTokenResult<TokenValue> {
-        match config.token_style {
+        match config.token.style {
             TokenStyle::Jwt => Self::generate_jwt_with_extra(config, login_id, extra_data),
             _ => Self::generate_with_login_id(config, login_id),
         }
@@ -53,11 +53,13 @@ impl TokenGenerator {
     }
 
     /// 生成 UUID 风格的 token
+    #[must_use]
     pub fn generate_uuid() -> TokenValue {
         TokenValue::new(Uuid::new_v4().to_string())
     }
 
     /// 生成简化的 UUID（去掉横杠）
+    #[must_use]
     pub fn generate_simple_uuid() -> TokenValue {
         TokenValue::new(Uuid::new_v4().simple().to_string())
     }
@@ -83,24 +85,25 @@ impl TokenGenerator {
             login_id.to_string()
         };
         let algorithm = config
-            .jwt_algorithm
+            .jwt
+            .algorithm
             .as_ref()
             .and_then(|alg| Self::parse_jwt_algorithm(alg))
             .unwrap_or(JwtAlgorithm::HS256);
         let mut jwt_manager = JwtManager::with_algorithm(secret, algorithm);
-        if let Some(ref issuer) = config.jwt_issuer {
+        if let Some(ref issuer) = config.jwt.issuer {
             jwt_manager = jwt_manager.set_issuer(issuer);
         }
-        if let Some(ref audience) = config.jwt_audience {
+        if let Some(ref audience) = config.jwt.audience {
             jwt_manager = jwt_manager.set_audience(audience);
         }
         let mut claims = JwtClaims::new(effective_login_id);
-        if config.timeout > 0 {
-            claims.set_expiration(config.timeout);
+        if config.token.timeout > 0 {
+            claims.set_expiration(config.token.timeout);
         }
         match jwt_manager.generate(&claims) {
             Ok(token) => Ok(TokenValue::new(token)),
-            Err(e) if config.jwt_fallback_on_error => {
+            Err(e) if config.jwt.fallback_on_error => {
                 tracing::warn!(error = %e, "JWT generation failed, falling back to UUID");
                 Ok(Self::generate_uuid())
             }
@@ -123,20 +126,21 @@ impl TokenGenerator {
             login_id.to_string()
         };
         let algorithm = config
-            .jwt_algorithm
+            .jwt
+            .algorithm
             .as_ref()
             .and_then(|alg| Self::parse_jwt_algorithm(alg))
             .unwrap_or(JwtAlgorithm::HS256);
         let mut jwt_manager = JwtManager::with_algorithm(secret, algorithm);
-        if let Some(ref issuer) = config.jwt_issuer {
+        if let Some(ref issuer) = config.jwt.issuer {
             jwt_manager = jwt_manager.set_issuer(issuer);
         }
-        if let Some(ref audience) = config.jwt_audience {
+        if let Some(ref audience) = config.jwt.audience {
             jwt_manager = jwt_manager.set_audience(audience);
         }
         let mut claims = JwtClaims::new(effective_login_id);
-        if config.timeout > 0 {
-            claims.set_expiration(config.timeout);
+        if config.token.timeout > 0 {
+            claims.set_expiration(config.token.timeout);
         }
         match extra_data {
             serde_json::Value::Object(map) => {
@@ -151,7 +155,7 @@ impl TokenGenerator {
         }
         match jwt_manager.generate(&claims) {
             Ok(token) => Ok(TokenValue::new(token)),
-            Err(e) if config.jwt_fallback_on_error => {
+            Err(e) if config.jwt.fallback_on_error => {
                 tracing::warn!(error = %e, "JWT generation with extra failed, falling back to UUID");
                 Ok(Self::generate_uuid())
             }
@@ -215,7 +219,7 @@ impl std::fmt::Debug for TokenGenerator {
 }
 
 fn require_jwt_secret(config: &SaTokenConfig) -> SaTokenResult<&str> {
-    match config.jwt_secret_key.as_deref() {
+    match config.jwt.secret_key.as_deref() {
         Some(s) if !s.trim().is_empty() => Ok(s),
         _ => Err(SaTokenError::ConfigError(
             "jwt_secret_key is required when token_style=Jwt".into(),
@@ -265,12 +269,11 @@ mod tests {
     use crate::token::jwt::JwtManager;
 
     fn jwt_config() -> SaTokenConfig {
-        SaTokenConfig {
-            token_style: TokenStyle::Jwt,
-            jwt_secret_key: Some("test-secret-key-for-jwt".to_string()),
-            timeout: 3600,
-            ..SaTokenConfig::default()
-        }
+        SaTokenConfig::builder()
+            .token_style(TokenStyle::Jwt)
+            .jwt_secret_key("test-secret-key-for-jwt")
+            .timeout(3600)
+            .build_config()
     }
 
     #[test]
@@ -345,10 +348,9 @@ mod tests {
 
     #[test]
     fn test_generate_with_login_id_and_extra_non_jwt_style() {
-        let config = SaTokenConfig {
-            token_style: TokenStyle::Uuid,
-            ..SaTokenConfig::default()
-        };
+        let config = SaTokenConfig::builder()
+            .token_style(TokenStyle::Uuid)
+            .build_config();
         let extra = serde_json::json!({"key": "value"});
 
         let token =
@@ -359,10 +361,9 @@ mod tests {
 
     #[test]
     fn test_random_32_length() {
-        let config = SaTokenConfig {
-            token_style: TokenStyle::Random32,
-            ..SaTokenConfig::default()
-        };
+        let config = SaTokenConfig::builder()
+            .token_style(TokenStyle::Random32)
+            .build_config();
         let token = TokenGenerator::generate_with_login_id(&config, "user_random").unwrap();
         assert!(!token.as_str().is_empty());
         assert_eq!(token.as_str().len(), 32);
@@ -370,10 +371,9 @@ mod tests {
 
     #[test]
     fn test_random_64_length() {
-        let config = SaTokenConfig {
-            token_style: TokenStyle::Random64,
-            ..SaTokenConfig::default()
-        };
+        let config = SaTokenConfig::builder()
+            .token_style(TokenStyle::Random64)
+            .build_config();
         let token = TokenGenerator::generate_with_login_id(&config, "user_random").unwrap();
         assert!(!token.as_str().is_empty());
         assert_eq!(token.as_str().len(), 64);
@@ -381,10 +381,9 @@ mod tests {
 
     #[test]
     fn test_random_128_length() {
-        let config = SaTokenConfig {
-            token_style: TokenStyle::Random128,
-            ..SaTokenConfig::default()
-        };
+        let config = SaTokenConfig::builder()
+            .token_style(TokenStyle::Random128)
+            .build_config();
         let token = TokenGenerator::generate_with_login_id(&config, "user_random").unwrap();
         assert!(!token.as_str().is_empty());
         assert_eq!(token.as_str().len(), 128);

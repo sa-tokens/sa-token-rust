@@ -2,6 +2,8 @@
 
 [English](/guide/distributed-session.md) | 中文
 
+分布式 Session 位于独立的 crate `sa-token-online`（或根 crate 的 `online` feature）。
+
 `DistributedSessionManager` 管的是 **跨服务共享的业务 Session**（属性、服务凭证），不是在线 presence，也不是账号 `SaSession` 的别名。
 
 ## 与 Online 的边界
@@ -19,7 +21,7 @@
 内置内存实现与基于 `SaStorage` / `SaTokenDao` 的适配：
 
 ```rust
-use sa_token_core::{
+use sa_token_online::{
     DistributedSessionManager, InMemoryDistributedStorage, SaStorageDistributedStorage,
 };
 use std::sync::Arc;
@@ -36,7 +38,7 @@ let storage = Arc::new(SaStorageDistributedStorage::from_dao(manager.dao().clone
 ## 管理器
 
 ```rust
-use sa_token_core::ServiceCredential;
+use sa_token_online::ServiceCredential;
 use chrono::Utc;
 
 let dsm = DistributedSessionManager::new(
@@ -72,10 +74,14 @@ dsm.delete_session(&session.session_id).await?;
 ## 挂到 SaTokenManager（可选）
 
 ```rust
-let manager = manager.with_distributed_manager(Arc::new(dsm));
+let dsm = Arc::new(dsm);
+let manager = SaTokenConfig::builder()
+    .storage(storage)
+    .hook(dsm.clone())
+    .try_build()?;
 ```
 
-也可在应用状态中直接持有 `DistributedSessionManager`。
+注册后，登录时自动创建会话，刷新 token 后会话保留，登出和踢下线时自动删除。也可以不注册，直接在应用状态中持有它。
 
 ## 相关链接
 

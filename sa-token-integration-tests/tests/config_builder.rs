@@ -12,16 +12,16 @@ use std::sync::{
 #[tokio::test]
 async fn test_default_config_values() {
     let config = SaTokenConfig::default();
-    assert_eq!(config.token_name, "sa-token");
-    assert_eq!(config.timeout, 2592000);
-    assert_eq!(config.active_timeout, -1);
-    assert!(!config.auto_renew);
-    assert!(config.is_concurrent);
-    assert!(!config.is_share);
-    assert!(matches!(config.token_style, TokenStyle::Uuid));
+    assert_eq!(config.token.name, "sa-token");
+    assert_eq!(config.token.timeout, 2_592_000);
+    assert_eq!(config.token.active_timeout, -1);
+    assert!(!config.token.auto_renew);
+    assert!(config.session.concurrent);
+    assert!(!config.session.share_token);
+    assert!(matches!(config.token.style, TokenStyle::Uuid));
     assert_eq!(config.storage_key_prefix, "sa:");
-    assert!(!config.enable_nonce);
-    assert!(!config.enable_refresh_token);
+    assert!(!config.guard.enable_nonce);
+    assert!(!config.session.enable_refresh_token);
 }
 
 #[tokio::test]
@@ -44,19 +44,19 @@ async fn test_builder_all_fields() {
         .enable_refresh_token(true)
         .refresh_token_timeout(86400)
         .build_config();
-    assert_eq!(config.token_name, "X-Auth");
-    assert_eq!(config.timeout, 7200);
-    assert!(config.auto_renew);
-    assert!(matches!(config.token_style, TokenStyle::Jwt));
-    assert_eq!(config.jwt_secret_key.as_deref(), Some("my-secret"));
-    assert!(config.enable_nonce);
-    assert!(config.enable_refresh_token);
+    assert_eq!(config.token.name, "X-Auth");
+    assert_eq!(config.token.timeout, 7200);
+    assert!(config.token.auto_renew);
+    assert!(matches!(config.token.style, TokenStyle::Jwt));
+    assert_eq!(config.jwt.secret_key.as_deref(), Some("my-secret"));
+    assert!(config.guard.enable_nonce);
+    assert!(config.session.enable_refresh_token);
 }
 
 #[tokio::test]
 async fn test_timeout_negative_never_expires_field_and_behavior() {
     let config = SaTokenConfig::builder().timeout(-1).build_config();
-    assert_eq!(config.timeout, -1);
+    assert_eq!(config.token.timeout, -1);
     assert!(config.timeout_duration().is_none());
     let mgr = setup::fresh_manager_with_config(config);
     let token = mgr.login("forever").await.expect("login");
@@ -92,7 +92,7 @@ async fn test_all_token_styles_login_valid() {
         }
         let config = builder.build_config();
         assert_eq!(
-            std::mem::discriminant(&config.token_style),
+            std::mem::discriminant(&config.token.style),
             std::mem::discriminant(style)
         );
         let mgr = setup::fresh_manager_with_config(config);
@@ -139,7 +139,7 @@ async fn test_builder_register_listener_fires_on_login() {
 #[tokio::test]
 #[should_panic(expected = "Storage must be set")]
 async fn test_build_without_storage_panics() {
-    SaTokenConfig::builder().timeout(3600).build();
+    let _ = SaTokenConfig::builder().timeout(3600).build();
 }
 
 #[tokio::test]

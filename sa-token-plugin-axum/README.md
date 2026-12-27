@@ -1,75 +1,68 @@
 # sa-token-plugin-axum
 
-Axum framework integration for sa-token-rust.
-
-## Features
-
-- ⚡ **High Performance**: Built for Axum 0.7+
-- 🎯 **Easy Integration**: Middleware and extractors
-- 🔧 **Flexible**: Multiple configuration options
-- 🛡️ **Complete**: Full authentication and authorization support
-
-## Installation
+sa-token-rust 的 Axum 集成 | Axum integration for sa-token-rust
 
 ```toml
 [dependencies]
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = "0.2.1"
 axum = "0.8"
-tokio = { version = "1", features = ["full"] }
 ```
 
-## Quick Start
-
-```rust
-use axum::{Router, routing::get};
-use sa_token_plugin_axum::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
-use sa_token_storage_memory::MemoryStorage;
+```rust,no_run
 use std::sync::Arc;
 
+use axum::{Router, routing::get};
+use sa_token_plugin_axum::*;
+
+async fn login() -> String {
+    StpUtil::login("user_1").await.map_or_else(|e| e.to_string(), |t| t.to_string())
+}
+
+async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[sa_check_permission("user:delete")]
+async fn delete_user() -> SaTokenResult<&'static str> {
+    Ok("deleted")
+}
+
 #[tokio::main]
-async fn main() {
+async fn main() -> std::io::Result<()> {
     let state = SaTokenState::builder()
         .storage(Arc::new(MemoryStorage::new()))
         .timeout(7200)
         .build();
-    
-    let app = Router::new()
-        .route("/user/info", get(user_info))
-        .layer(SaTokenMiddleware::new(state.clone()))
+
+    let app: Router = Router::new()
+        .route("/login", get(login))
+        .route("/me", get(me))
+        .layer(SaTokenLayer::new(state.clone()))
         .with_state(state);
-    
-    // Start server...
-}
-
-async fn user_info(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
-    format!("User ID: {}", login_id)
+    axum::serve(tokio::net::TcpListener::bind("127.0.0.1:3000").await?, app).await
 }
 ```
 
-## Configuration
+- `SaTokenLayer` / `SaTokenMiddleware`：校验请求中的 token，结果在整个请求内共享；有 token 但无效时，
+  由提取器、宏或 `SaCheckLogin…` 拒绝。
+- `with_path_auth(state, PathAuthConfig)`：按路径规则拦截未登录的请求。
+- `SaCheckLogin…`、`SaCheckPermission…`、`SaCheckRole…`：为一组路由要求登录、权限或角色。
+- 拒绝时的状态码：未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。
 
-```rust
-let state = SaTokenState::builder()
-    .storage(Arc::new(storage))
-    .token_name("Authorization")
-    .timeout(86400)
-    .auto_renew(true)
-    .token_style(TokenStyle::Random64)
-    .build();
-```
+- `SaTokenLayer` / `SaTokenMiddleware` validates the request's token once and shares the result
+  for the whole request. Extractors, macros or `SaCheckLogin…` turn an invalid one away.
+- `with_path_auth(state, PathAuthConfig)` rejects anonymous requests by path rules.
+- `SaCheckLogin…`, `SaCheckPermission…` and `SaCheckRole…` require a login, permission or role
+  for a group of routes.
+- Rejections: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503
+  storage failure.
 
-## Extractors
+| Feature | 作用 | Purpose |
+|---|---|---|
+| `axum-08`（默认） | Axum 0.8 | Axum 0.8 |
+| `memory`（默认） | 内存存储 | In-memory storage |
+| `redis` | Redis 存储 | Redis storage |
+| `database` | 实验性，不能保存登录态 | Experimental; cannot keep logins |
 
-- `SaTokenExtractor`: Required token
-- `OptionalSaTokenExtractor`: Optional token
-- `LoginIdExtractor`: Get current login ID
-
-Shared types live in `sa-token-plugin-common` (re-exported by this crate).
-
-## Author
-
-**金书记**
-
-## License
-
-Licensed under either of Apache-2.0 or MIT.
+更多说明见[框架集成指南](../doc/zh/guide/framework-integration.md)。
+See the [framework integration guide](../doc/guide/framework-integration.md) for more.

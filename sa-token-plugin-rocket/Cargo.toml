@@ -6,25 +6,37 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Rocket framework integration for sa-token-rust (facade over versioned bindings)"
 
 [dependencies]
-sa-token-plugin-rocket-v05 = { version = "0.2.1", path = "../sa-token-plugin-rocket-v05", optional = true }
+sa-token-core = { workspace = true }
+sa-token-adapter = { workspace = true }
+sa-token-plugin-common = { workspace = true }
+
+rocket = { version = "0.5.1", optional = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+sa-token-storage-memory = { workspace = true }
+tokio = { workspace = true }
 
 [features]
-default = ["v05", "memory"]
-v05 = ["dep:sa-token-plugin-rocket-v05"]
-memory = ["sa-token-plugin-rocket-v05?/memory"]
-redis = ["sa-token-plugin-rocket-v05?/redis"]
-database = ["sa-token-plugin-rocket-v05?/database"]
+default = ["rocket-05", "memory"]
+rocket-05 = ["dep:rocket"]
+# 旧特性名 | Former feature name
+v05 = ["rocket-05"]
+memory = ["sa-token-plugin-common/memory"]
+redis = ["sa-token-plugin-common/redis"]
+database = ["sa-token-plugin-common/database"]
 full = ["memory", "redis", "database"]
 
 [package.metadata.docs.rs]
-features = ["v4", "v5", "memory", "redis", "database"]
+all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]

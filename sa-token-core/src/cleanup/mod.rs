@@ -3,4 +3,4 @@
 //! 无 TTL 后端的可选后台清理。
 
 mod background;
-pub use background::{BackgroundCleanupTask, CleanupConfig};
+pub use background::{BackgroundCleanupTask, CleanupConfig, CleanupTask};

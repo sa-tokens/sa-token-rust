@@ -26,6 +26,13 @@ pub trait SaRequest {
     fn get_path(&self) -> String;
     fn get_method(&self) -> String;
 
+    // 借用式读取，默认调用上面的 get_*；覆盖它们可以避免分配
+    // Borrowing accessors; they call get_* by default, override them to avoid allocating
+    fn header(&self, name: &str) -> Option<Cow<'_, str>> { self.get_header(name).map(Cow::Owned) }
+    fn cookie(&self, name: &str) -> Option<Cow<'_, str>> { self.get_cookie(name).map(Cow::Owned) }
+    fn query(&self, name: &str) -> Option<Cow<'_, str>> { self.get_param(name).map(Cow::Owned) }
+    fn path(&self) -> Cow<'_, str> { Cow::Owned(self.get_path()) }
+
     // defaults you may override
     fn get_headers(&self) -> HashMap<String, String> { HashMap::new() }
     fn get_cookies(&self) -> HashMap<String, String> { HashMap::new() }
@@ -37,7 +44,7 @@ pub trait SaRequest {
 }
 ```
 
-`token_io::read_token` only uses `get_header` / `get_cookie` / `get_param` (plus the `is_read_*` config flags). Middleware paths **never** consume the HTTP body.
+`token_io::read_token` only uses `header` / `cookie` / `query` (plus the `is_read_*` config flags). Middleware paths **never** consume the HTTP body.
 
 ---
 
@@ -98,24 +105,6 @@ For non-`SaRequest` surfaces (for example WebSocket), use `read_token_from_maps(
 ## SaSerializer (storage encoding)
 
 `sa-token-adapter` also defines the pluggable storage codec (`SaSerializer`, `SharedSerializer`, `JsonSerializer`, optional `ForySerializer`). Applications inject it via `SaTokenConfigBuilder::serializer` — see [Storage](./storage.md). You do not implement this trait for ordinary apps.
-
----
-
-## SaTokenPlugin
-
-One-shot startup/shutdown hooks (replaces the removed `FrameworkAdapter`):
-
-```rust
-#[async_trait]
-pub trait SaTokenPlugin: Send + Sync {
-    fn name(&self) -> &str;
-
-    async fn on_init(&self) -> Result<(), String> { Ok(()) }
-    async fn on_shutdown(&self) -> Result<(), String> { Ok(()) }
-}
-```
-
-Most applications never implement this. Plugin authors can register after the Manager is ready and clean up on process exit.
 
 ---
 

@@ -11,7 +11,7 @@
 - 默认值为常量 `default`（空串也会归一到默认）。
 - 不同 `login_type` 的 `login:token`、账号 Session、权限/角色键互不覆盖。
 - 请求上下文里若设置了当前 `login_type`，多数**非登录** `StpUtil` API 会优先用它；否则回落默认。
-- `StpUtil::login` / `login_with_extra` **始终**使用 **default**，不会跟随请求上下文。其他体系请用 `login_with_type`、`TokenBuilder` 或 `SaLogic`。
+- `StpUtil::login` / `login_with_extra` **始终**使用 **default**，不会跟随请求上下文。其他体系请用 `SaLogic` 或 `TokenBuilder`。
 
 ## TokenBuilder 登录
 
@@ -50,7 +50,7 @@ let admin = StpUtil::stp_logic("admin")?;
 // 或从 Manager 克隆
 let manager = StpUtil::try_get_manager()?;
 let admin = manager.stp_logic("admin");
-// 亦可：SaLogic::new("admin", manager.as_ref().clone())
+// 亦可：SaLogic::new("admin", manager.clone())
 
 let token = admin.login("42").await?;
 admin.login_with_device("42", Some("pc".into()), None).await?;
@@ -59,7 +59,7 @@ admin.logout(&token).await?;
 admin.kick_out("42").await?;
 ```
 
-`SaLogic` 把所有操作钉在固定 `login_type` 上，避免每次手写 `*_with_type`。
+`SaLogic` 把所有操作钉在固定 `login_type` 上，取代已弃用的 `*_with_type` 方法。
 
 ## device
 
@@ -70,19 +70,20 @@ admin.kick_out("42").await?;
 ## 权限与踢人（按类型）
 
 ```rust
-StpUtil::set_permissions_with_type("admin", "42", vec!["user:delete".into()]).await?;
+let admin = StpUtil::stp_logic("admin")?;
+admin.set_permissions("42", vec!["user:delete".into()]).await?;
 
-// has_* 返回 bool，不能用 ?
-if StpUtil::has_permission_with_type("admin", "42", "user:delete").await {
+// SaLogic 的 has_* 返回 Result，存储故障不会被当成“没有权限”
+if admin.has_permission("42", "user:delete").await? {
     // ...
 }
 
-StpUtil::kick_out_with_type("admin", "42").await?;
-StpUtil::get_token_by_login_id_with_type("admin", "42").await?;
-StpUtil::disable_with_type("admin", "42", 3600).await?;
+admin.kick_out("42").await?;
+admin.get_token_by_login_id("42").await?;
+admin.disable("42", 3600).await?;
 ```
 
-无 `_with_type` 的短方法使用「当前上下文 login_type，否则 default」（`login` / `login_with_extra` 除外，见上文）。
+`StpUtil` 上的短方法使用「当前上下文 login_type，否则 default」（`login` / `login_with_extra` 除外，见上文）。
 
 ## 相关链接
 

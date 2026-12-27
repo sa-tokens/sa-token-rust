@@ -1,0 +1,24 @@
+[package]
+name = "sa-token-storage-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Conformance tests and fault injection for sa-token-rust storage backends"
+
+[dependencies]
+sa-token-adapter = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints]
+workspace = true

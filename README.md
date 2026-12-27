@@ -9,7 +9,7 @@ A lightweight, high-performance authentication and authorization framework for R
 - 🚀 **Multiple Web Framework Support**: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
 - 🔐 **Complete Authentication**: Login, logout, token validation, session management
 - 🛡️ **Fine-grained Authorization**: Permission and role-based access control
-- 💾 **Flexible Storage**: Memory, Redis, and database backends; pluggable `SaSerializer` (JSON default, optional `fory` binary)
+- 💾 **Flexible Storage**: Memory and Redis backends (PostgreSQL is experimental); pluggable `SaSerializer` (JSON default, optional `fory` binary)
 - 🎯 **Easy to Use**: Procedural macros and utility classes for simple integration
 - ⚡ **High Performance**: Zero-copy design, async/await support
 - 🔧 **Highly Configurable**: Token timeout, cookie options, custom token names
@@ -28,31 +28,28 @@ A lightweight, high-performance authentication and authorization framework for R
 
 ```
 sa-token-rust/
-├── sa-token-core/              # Core library (Token, Session, Manager)
-│   ├── token/                  # Token management
-│   │   ├── generator.rs        # Token generation (UUID, Random, JWT, Hash, Timestamp, Tik)
-│   │   ├── validator.rs        # Token validation
-│   │   ├── jwt.rs              # JWT implementation (HS256/384/512, RS256/384/512, ES256/384)
-│   │   └── mod.rs              # Token types (TokenValue, TokenInfo)
-│   ├── session/                # Session management
-│   ├── permission/             # Permission and role checking
-│   ├── event/                  # Event listener system
-│   │   └── mod.rs              # Event bus, listeners (Login, Logout, KickOut, etc.)
-│   ├── nonce.rs                # Nonce manager (replay attack prevention)
-│   ├── refresh.rs              # Refresh token manager
-│   ├── oauth2.rs               # OAuth2 authorization code flow
-│   ├── ws.rs                   # WebSocket authentication
-│   ├── online.rs               # Online user management and real-time push
-│   ├── distributed.rs          # Distributed session management
-│   ├── sso.rs                  # SSO single sign-on (Server, Client, Ticket)
-│   ├── manager.rs              # SaTokenManager (core manager)
-│   ├── config.rs               # Configuration and builder
-│   └── util.rs                 # StpUtil (utility class)
+├── sa-token-core/              # Core library
+│   ├── config/                 # Configuration (plain data, grouped by purpose)
+│   ├── builder.rs              # Configuration builder
+│   ├── manager.rs              # SaTokenManager
+│   ├── util.rs                 # StpUtil
+│   ├── stp_logic.rs            # SaLogic, bound to one login type
+│   ├── session/                # Login state: account records, issue, renew, revoke
+│   ├── context/                # Request context
+│   ├── router.rs               # Path rules and the authentication flow
+│   ├── token/                  # Token generation (UUID, random, JWT, hash, ...) and validation
+│   ├── permission/             # Permission and role matching
+│   ├── event/                  # Event bus and listeners
+│   └── guard/                  # Nonce, request signing, temporary tokens, same-token, HTTP Basic
+├── sa-token-oauth2/            # OAuth2 authorization server (optional)
+├── sa-token-sso/               # Single sign-on (optional)
+├── sa-token-online/            # Online users, WebSocket auth, distributed sessions (optional)
 ├── sa-token-adapter/           # Adapter interfaces (Storage, Request/Response)
 ├── sa-token-macro/             # Procedural macros (#[sa_check_login], etc.)
+├── sa-token-storage-testkit/   # Conformance tests for storage backends
 ├── sa-token-storage-memory/    # Memory storage implementation
 ├── sa-token-storage-redis/     # Redis storage implementation
-├── sa-token-storage-database/  # Database storage implementation (placeholder)
+├── sa-token-storage-database/  # PostgreSQL storage (experimental, basic KV only)
 ├── sa-token-plugin-axum/       # Axum framework integration
 ├── sa-token-plugin-actix-web/  # Actix-web framework integration
 ├── sa-token-plugin-poem/       # Poem framework integration
@@ -61,7 +58,9 @@ sa-token-rust/
 ├── sa-token-plugin-salvo/      # Salvo framework integration
 ├── sa-token-plugin-tide/       # Tide framework integration
 ├── sa-token-plugin-gotham/     # Gotham framework integration
-├── sa-token-plugin-ntex/       # Ntex framework integration
+├── sa-token-plugin-ntex/       # Ntex integration
+├── sa-token-plugin-tonic/      # Tonic (gRPC) integration
+├── sa-token-plugin-common/     # Shared by all plugins
 ├── examples/                   # Example projects
 │   ├── event_listener_example.rs      # Event listener demo
 │   ├── jwt_example.rs                 # JWT complete demo
@@ -70,41 +69,33 @@ sa-token-rust/
 │   ├── oauth2_example.rs              # OAuth2 authorization flow demo
 │   ├── websocket_online_example.rs    # WebSocket auth & online user demo
 │   ├── distributed_session_example.rs # Distributed session demo
-│   └── sso_example.rs                 # SSO single sign-on demo
-└── docs/                       # Documentation
-    ├── JWT_GUIDE.md / JWT_GUIDE_zh-CN.md
-    ├── OAUTH2_GUIDE.md / OAUTH2_GUIDE_zh-CN.md
-    ├── EVENT_LISTENER.md / EVENT_LISTENER_zh-CN.md
-    ├── PATH_AUTH_GUIDE.md / PATH_AUTH_GUIDE_zh-CN.md  # Path-based authentication
-    ├── WEBSOCKET_AUTH.md           # WebSocket authentication (7 languages)
-    ├── ONLINE_USER_MANAGEMENT.md   # Online user management (7 languages)
-    ├── DISTRIBUTED_SESSION.md      # Distributed session (7 languages)
-    ├── ERROR_REFERENCE.md          # Error reference (7 languages)
-    └── StpUtil.md / StpUtil_zh-CN.md
+│   ├── sso_example.rs                 # SSO single sign-on demo
+│   └── sqlite-storage/                # Plugging in another database
+└── doc/                        # Documentation site (VitePress, English and Chinese)
 ```
 
-**Multi-version layout (0.1.18)** — Actix-web, Rocket, Salvo, Ntex, and Gotham publish as a single **`sa-token-plugin-*` façade crate**. Cargo **`features`** pick the backing framework major line (`v4`, `v05`, …); workspace sources also include **`sa-token-plugin-*-core`** (shared HTTP-agnostic pipeline) and **`sa-token-plugin-*-v*`** (per-version bindings). Axum, Warp, Poem, and Tide stay **one crate** with a **binding feature** (`axum-08`, `warp-03`, …).
+Every framework has one plugin crate; a feature selects its major version (`axum-08`, `actix-4`, `rocket-05`, ...) and is on by default. The old `sa-token-plugin-*-vN` crates only forward and are deprecated.
 
 ## 🎯 Core Components
 
 ### 1. **sa-token-core**
 Core authentication and authorization logic:
 - `SaTokenManager`: Main manager for token and session operations
-- `StpUtil`: Utility class providing simplified API ([Documentation](docs/StpUtil.md))
+- `StpUtil`: Utility class providing simplified API ([Documentation](doc/guide/stp-util.md))
 - Token generation, validation, and refresh
 - Multiple token styles (UUID, Random, JWT, Hash, Timestamp, Tik)
 - Session management
 - Permission and role checking
-- Event listening system ([Documentation](docs/EVENT_LISTENER.md))
-- JWT support with multiple algorithms ([JWT Guide](docs/JWT_GUIDE.md))
+- Event listening system ([Documentation](doc/guide/event-listener.md))
+- JWT support with multiple algorithms ([JWT Guide](doc/guide/jwt.md))
 - Security features: Nonce (replay attack prevention), Refresh Token
-- OAuth2 authorization code flow ([OAuth2 Guide](docs/OAUTH2_GUIDE.md))
-- Path-based authentication ([Path Auth Guide](docs/PATH_AUTH_GUIDE.md))
-- WebSocket authentication ([WebSocket Guide](docs/WEBSOCKET_AUTH.md))
-- Online user management and real-time push ([Online User Guide](docs/ONLINE_USER_MANAGEMENT.md))
-- Distributed session for microservices ([Distributed Session Guide](docs/DISTRIBUTED_SESSION.md))
-- SSO single sign-on ([SSO Guide](docs/SSO_GUIDE.md#english))
-- Multi-account system & multi-device terminal ([Guide](docs/MULTI_ACCOUNT_TERMINAL.md#english))
+- OAuth2 authorization code flow ([OAuth2 Guide](doc/guide/oauth2.md))
+- Path-based authentication ([Path Auth Guide](doc/guide/path-auth.md))
+- WebSocket authentication ([WebSocket Guide](doc/guide/websocket-auth.md))
+- Online user management and real-time push ([Online User Guide](doc/guide/online-user-management.md))
+- Distributed session for microservices ([Distributed Session Guide](doc/guide/distributed-session.md))
+- SSO single sign-on ([SSO Guide](doc/guide/sso.md))
+- Multi-account system & multi-device terminal ([Guide](doc/guide/multi-account.md))
 
 ### 2. **sa-token-adapter**
 Abstraction layer for framework integration:
@@ -114,7 +105,7 @@ Abstraction layer for framework integration:
 ### 3. **sa-token-macro**
 Procedural macros for annotation-style authentication:
 - `#[sa_check_login]`: Require login
-- `#[sa_check_permission("user:list")]`: Check permission ([Matching Rules](docs/PermissionMatching.md))
+- `#[sa_check_permission("user:list")]`: Check permission ([Matching Rules](doc/guide/permission-matching.md))
 - `#[sa_check_role("admin")]`: Check role
 - `#[sa_check_permissions_and(...)]`: Check multiple permissions (AND)
 - `#[sa_check_permissions_or(...)]`: Check multiple permissions (OR)
@@ -141,7 +132,7 @@ All plugins provide:
 ```toml
 [dependencies]
 # All-in-one package - includes core, macros, and storage
-sa-token-plugin-axum = "0.2.0"  # Default: memory storage
+sa-token-plugin-axum = "0.2.1"  # Default: memory storage
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -172,26 +163,24 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
 **Available features:**
 - `memory` (default): In-memory storage
 - `redis`: Redis storage  
-- `database`: Database storage
+- `database`: Database storage (experimental; basic key-value only, login does not work on it yet)
 - `full`: All storage backends
 
 **Available plugins:**
 - `sa-token-plugin-axum` — Axum (`axum-08` default)
-- `sa-token-plugin-actix-web` — Actix-web façade (`v4` default; `v5` is placeholder)
+- `sa-token-plugin-actix-web` — Actix-web (`actix-4` default)
 - `sa-token-plugin-poem` — Poem (`poem-03` default)
-- `sa-token-plugin-rocket` — Rocket façade (`v05` default)
+- `sa-token-plugin-rocket` — Rocket (`rocket-05` default)
 - `sa-token-plugin-warp` — Warp (`warp-03` default)
-- `sa-token-plugin-salvo` — Salvo façade (`v079` default)
+- `sa-token-plugin-salvo` — Salvo (`salvo-079` default)
 - `sa-token-plugin-tide` — Tide (`tide-017` default)
-- `sa-token-plugin-gotham` — Gotham façade (`v074` default)
-- `sa-token-plugin-ntex` — Ntex façade (`v212` default)
+- `sa-token-plugin-gotham` — Gotham (`gotham-07` default)
+- `sa-token-plugin-ntex` — Ntex (`ntex-2` default)
+- `sa-token-plugin-tonic` — Tonic / gRPC (`tonic-012` default)
 
-**Choosing a crate**
+One plugin dependency is enough: the framework version feature is on by default, and `memory` / `redis` / `database` / `full` choose the storage.
 
-- **Integrated plugins (Group A)** — Axum, Warp, Poem, Tide: add one dependency. A **framework binding feature** is on by default (`axum-08`, `warp-03`, `poem-03`, `tide-017`). Add **`memory`** / **`redis`** / **`database`** / **`full`** for storage the same as today.
-- **Façade plugins (Group B)** — Actix-web, Rocket, Salvo, Gotham, Ntex: add the façade crate only; defaults already select a supported major (`v4`+`memory`, `v05`+`memory`, …). Storage features forward to the active binding.
-
-**Actix-web 5.x:** enabling **`v5`** alone is reserved for forward compatibility — **HTTP middleware is not wired yet** (`sa-token-plugin-actix-web-v5` is a placeholder). Use **`v4`** for real services.
+**Optional extensions:** `sa-token-oauth2`, `sa-token-sso` and `sa-token-online`, also available as the `oauth2`, `sso` and `online` features of the root crate `sa-token-rust`.
 
 **Example `Cargo.toml` (swap the plugin name):**
 
@@ -199,14 +188,14 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
 # Axum 0.8 + Redis
 sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 
-# Actix-web 4.x façade (default v4 + memory) + Redis
+# Actix-web 4 + Redis
 sa-token-plugin-actix-web = { version = "0.2.1", features = ["redis"] }
 
 # Rocket 0.5 / Salvo / Ntex / Gotham — defaults match current supported lines
-sa-token-plugin-rocket = "0.2.0"
-sa-token-plugin-salvo = "0.2.0"
-sa-token-plugin-ntex = "0.2.0"
-sa-token-plugin-gotham = "0.2.0"
+sa-token-plugin-rocket = "0.2.1"
+sa-token-plugin-salvo = "0.2.1"
+sa-token-plugin-ntex = "0.2.1"
+sa-token-plugin-gotham = "0.2.1"
 ```
 
 Then: `use sa_token_plugin_<crate_name_with_underscores>::*;`
@@ -219,9 +208,9 @@ If you prefer fine-grained control, you can still import packages separately:
 
 ```toml
 [dependencies]
-sa-token-core = "0.2.0"
-sa-token-storage-memory = "0.2.0"
-sa-token-plugin-axum = "0.2.0"
+sa-token-core = "0.2.1"
+sa-token-storage-memory = "0.2.1"
+sa-token-plugin-axum = "0.2.1"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -446,7 +435,7 @@ StpUtil::logout(&token).await?;                 // Triggers Logout event
 StpUtil::kick_out("user_123").await?;          // Triggers KickOut event
 ```
 
-For complete event listener documentation, see [Event Listener Guide](docs/EVENT_LISTENER.md).
+For complete event listener documentation, see [Event Listener Guide](doc/guide/event-listener.md).
 
 ### 7. Token Styles
 
@@ -470,7 +459,7 @@ let config = SaTokenConfig::builder()
 | **Random32** | 32 chars | `a3f5c9d8e2b7f4a6c1e8d3b9f2a7c5e1` | Random hex string, good security |
 | **Random64** | 64 chars | `a3f5c9d8...` | Longer random string, higher security |
 | **Random128** | 128 chars | `a3f5c9d8...` | Maximum random length, ultra-secure |
-| **Jwt** | Variable | `eyJhbGc...` | Self-contained token with claims ([JWT Guide](docs/JWT_GUIDE.md)) |
+| **Jwt** | Variable | `eyJhbGc...` | Self-contained token with claims ([JWT Guide](doc/guide/jwt.md)) |
 | **Hash** ⭐ | 64 chars | `472c7dce...` | SHA256 hash with user info, traceable |
 | **Timestamp** ⭐ | ~30 chars | `1760404107094_a8f4f17d88fcddb8` | Includes timestamp, easy to track |
 | **Tik** ⭐ | 8 chars | `GIxYHHD5` | Short and shareable, perfect for URLs |
@@ -541,18 +530,13 @@ match nonce_manager.validate_and_consume(&nonce, "user_123").await {
 #### Refresh Token
 
 ```rust
-use sa_token_core::RefreshTokenManager;
+// With .enable_refresh_token(true), every login also issues a refresh token
+let info = manager.get_token_info(&access_token).await?;
+let refresh_token = info.refresh_token.clone().expect("refresh token is enabled");
 
-let refresh_manager = RefreshTokenManager::new(storage, config);
-
-// Generate refresh token
-let refresh_token = refresh_manager.generate("user_123");
-refresh_manager.store(&refresh_token, &access_token, "user_123").await?;
-
-// Refresh access token when expired
-let (new_access_token, user_id) = refresh_manager
-    .refresh_access_token(&refresh_token)
-    .await?;
+// Exchange it once the access token expired. Logout, kick-out and bans revoke it too
+let refreshed = manager.refresh(&refresh_token).await?;
+let new_access_token = refreshed.token();
 ```
 
 Run security features example:
@@ -565,7 +549,7 @@ cargo run --example security_features_example
 Complete OAuth2 authorization code flow implementation:
 
 ```rust
-use sa_token_core::{OAuth2Manager, OAuth2Client};
+use sa_token_oauth2::{OAuth2Client, OAuth2Manager};
 
 let oauth2 = OAuth2Manager::new(storage);
 
@@ -573,9 +557,11 @@ let oauth2 = OAuth2Manager::new(storage);
 let client = OAuth2Client {
     client_id: "web_app_001".to_string(),
     client_secret: "secret_abc123xyz".to_string(),
+    client_secret_hash: String::new(), // Argon2
     redirect_uris: vec!["http://localhost:3000/callback".to_string()],
     grant_types: vec!["authorization_code".to_string()],
     scope: vec!["read".to_string(), "write".to_string()],
+    public_client: false,
 };
 
 oauth2.register_client(&client).await?;
@@ -586,6 +572,8 @@ let auth_code = oauth2.generate_authorization_code(
     "user_123".to_string(),
     "http://localhost:3000/callback".to_string(),
     vec!["read".to_string()],
+    None, // PKCE
+    None, // state
 );
 
 oauth2.store_authorization_code(&auth_code).await?;
@@ -596,6 +584,7 @@ let token = oauth2.exchange_code_for_token(
     "web_app_001",
     "secret_abc123xyz",
     "http://localhost:3000/callback",
+    None, // PKCE verifier
 ).await?;
 
 // Verify access token
@@ -609,7 +598,7 @@ let new_token = oauth2.refresh_access_token(
 ).await?;
 ```
 
-📖 **[OAuth2 Complete Guide](docs/OAUTH2_GUIDE.md)**
+📖 **[OAuth2 Complete Guide](doc/guide/oauth2.md)**
 
 Run OAuth2 example:
 ```bash
@@ -621,18 +610,7 @@ cargo run --example oauth2_example
 Complete SSO implementation with ticket-based authentication:
 
 ```rust
-use sa_token_core::{SsoServer, SsoClient, SsoConfig};
-
-// Create SSO Server
-let sso_server = SsoServer::new(manager.clone())
-    .with_ticket_timeout(300);  // 5 minutes
-
-// Create SSO Client
-let client = SsoClient::new(
-    manager.clone(),
-    "http://sso.example.com/auth".to_string(),
-    "http://app1.example.com".to_string(),
-);
+use sa_token_sso::{SsoClient, SsoConfig, SsoServer};
 
 // Configure SSO with cross-domain support
 let config = SsoConfig::builder()
@@ -641,6 +619,16 @@ let config = SsoConfig::builder()
     .allow_cross_domain(true)
     .add_allowed_origin("http://app1.example.com".to_string())
     .build();
+
+// Create SSO Server
+let sso_server = SsoServer::new(manager.clone()).with_config(&config);
+
+// Create SSO Client
+let client = SsoClient::new(
+    manager.clone(),
+    "http://sso.example.com/auth".to_string(),
+    "http://app1.example.com".to_string(),
+);
 
 // User login flow
 let ticket = sso_server.login(
@@ -664,7 +652,7 @@ for client_url in clients {
 }
 ```
 
-📖 **[SSO Complete Guide](docs/SSO_GUIDE.md#english)**
+📖 **[SSO Complete Guide](doc/guide/sso.md)**
 
 Run SSO example:
 ```bash
@@ -714,9 +702,9 @@ let tokens = StpUtil::get_token_value_list_by_login_id("10001", None).await?;
 let terminal = StpUtil::get_terminal_info_by_token(&token).await?;
 ```
 
-📖 **[Multi-Account & Terminal Guide](docs/MULTI_ACCOUNT_TERMINAL.md#english)**
+📖 **[Multi-Account & Terminal Guide](doc/guide/multi-account.md)**
 
-📖 **[Full Event Listener Documentation](docs/EVENT_LISTENER.md)**
+📖 **[Full Event Listener Documentation](doc/guide/event-listener.md)**
 
 ## 📚 Framework Integration Examples
 
@@ -839,31 +827,31 @@ warp::serve(routes)
 ## 📖 Documentation
 
 ### Core Documentation
-- [StpUtil API Reference](docs/StpUtil.md) - Complete guide to StpUtil utility class
-- [Permission Matching Rules](docs/PermissionMatching.md#english) - How permission checking works
-- [Path-Based Authentication](docs/PATH_AUTH_GUIDE.md) - Configure path-based authentication
-- [Architecture Overview](docs/ARCHITECTURE.md) - System architecture and design
-- [Quick Start Guide](docs/QUICK_START.md) - Get started quickly
+- [StpUtil API Reference](doc/guide/stp-util.md) - Complete guide to StpUtil utility class
+- [Permission Matching Rules](doc/guide/permission-matching.md) - How permission checking works
+- [Path-Based Authentication](doc/guide/path-auth.md) - Configure path-based authentication
+- [Architecture](docs/ARCHITECTURE_REFACTOR_zh-CN.md) - Design, invariants and stability rules (Chinese)
+- [Quick Start Guide](doc/guide/quick-start.md) - Get started quickly
 
 ### Feature Guides
 - **Authentication & Authorization**
-  - [Event Listener Guide](docs/EVENT_LISTENER.md) - Monitor authentication events (Login, Logout, KickOut)
-  - [JWT Guide](docs/JWT_GUIDE.md) - JSON Web Token implementation with 8 algorithms
-  - [OAuth2 Guide](docs/OAUTH2_GUIDE.md) - OAuth2 authorization code flow
+  - [Event Listener Guide](doc/guide/event-listener.md) - Monitor authentication events (Login, Logout, KickOut)
+  - [JWT Guide](doc/guide/jwt.md) - JSON Web Token implementation with 8 algorithms
+  - [OAuth2 Guide](doc/guide/oauth2.md) - OAuth2 authorization code flow
 
 - **Real-time & WebSocket**
-  - [WebSocket Authentication](docs/WEBSOCKET_AUTH.md) - Secure WebSocket connection auth (7 languages)
-  - [Online User Management](docs/ONLINE_USER_MANAGEMENT.md) - Real-time status tracking and push (7 languages)
+  - [WebSocket Authentication](doc/guide/websocket-auth.md) - Secure WebSocket connection auth
+  - [Online User Management](doc/guide/online-user-management.md) - Real-time status tracking and push
 
 - **Distributed Systems**
-  - [Distributed Session](docs/DISTRIBUTED_SESSION.md) - Cross-service session sharing (7 languages)
-  - [SSO Single Sign-On](docs/SSO_GUIDE.md#english) - Ticket-based SSO with unified logout (7 languages)
+  - [Distributed Session](doc/guide/distributed-session.md) - Cross-service session sharing
+  - [SSO Single Sign-On](doc/guide/sso.md) - Ticket-based SSO with unified logout
 
 - **Multi-Account & Devices**
-  - [Multi-Account & Terminal Guide](docs/MULTI_ACCOUNT_TERMINAL.md#english) - Multi-`login_type` isolation and per-device terminal tracking
+  - [Multi-Account & Terminal Guide](doc/guide/multi-account.md) - Multi-`login_type` isolation and per-device terminal tracking
 
 - **Error Handling**
-  - [Error Reference](docs/ERROR_REFERENCE.md) - Complete error types documentation (7 languages)
+  - [Error Reference](doc/reference/error-reference.md) - Complete error types documentation
 
 ### Examples
 - [Examples Directory](examples/) - Working examples for all features
@@ -879,17 +867,20 @@ warp::serve(routes)
   - `actix-web-example/` - Complete Actix-web framework integration example
   - `poem-full-example/` - Complete Poem framework integration example
 
-### Language Support
-Most documentation is available in 7 languages:
-- 🇬🇧 English
-- 🇨🇳 中文 (Chinese)
-- 🇹🇭 ภาษาไทย (Thai)
-- 🇻🇳 Tiếng Việt (Vietnamese)
-- 🇰🇭 ភាសាខ្មែរ (Khmer)
-- 🇲🇾 Bahasa Melayu (Malay)
-- 🇲🇲 မြန်မာဘာသာ (Burmese)
+### Languages
+The guides and the error reference are available in English and Chinese.
 
 ## 📋 Version History
+
+### 0.3 (in development)
+
+- **One writer for login state**: after a kick-out, logout or ban, access and refresh tokens stop working at once. Logins from older versions are migrated when read; nobody has to log in again.
+- **At most one login read per request**: macros, extractors and `StpUtil` reuse the result of the middleware.
+- **Several instances**: independent `SaTokenManager`s can run in one process without mixing identities.
+- **Split up**: OAuth2, SSO and online users have their own crates, and each framework has a single plugin crate.
+- **Storage**: a backend implements seven methods; a conformance suite, `sa-token-storage-testkit`, and a SQLite example are included.
+
+Read the [migration guide](MIGRATION_0.2.md) before upgrading.
 
 ### Version 0.2.0 (Current)
 
@@ -925,7 +916,7 @@ Most documentation is available in 7 languages:
   - Login writes a terminal entry; logout/kick-out/replace removes it
   - Query APIs: `get_terminal_list`, `get_token_value_list_by_login_id`, `get_terminal_info_by_token`
   - Monotonic `index` derived from `history_terminal_count`; device-type filtering
-- 📖 New guide: [Multi-Account & Terminal Guide](docs/MULTI_ACCOUNT_TERMINAL.md#english)
+- 📖 New guide: [Multi-Account & Terminal Guide](doc/guide/multi-account.md)
 
 **Compatibility:**
 - `SaSession.terminal_list` / `history_terminal_count` use `#[serde(default)]` — legacy sessions deserialize cleanly
@@ -1075,25 +1066,15 @@ Most documentation is available in 7 languages:
 
 ### Custom Storage
 
-Implement the `SaStorage` trait for your own storage backend:
+Implement the seven required methods of `SaStorage` and verify them with `sa-token-storage-testkit`. The rules are in the [storage guide](doc/guide/storage.md#using-another-database).
 
 ```rust
-use sa_token_adapter::storage::SaStorage;
-use async_trait::async_trait;
-
-pub struct CustomStorage;
-
 #[async_trait]
 impl SaStorage for CustomStorage {
-    async fn get(&self, key: &str) -> Option<String> {
-        // Your implementation
-    }
-    
-    async fn set(&self, key: &str, value: String, timeout: Option<i64>) {
-        // Your implementation
-    }
-    
-    // ... other methods
+    async fn get(&self, key: &str) -> StorageResult<Option<String>> { /* … */ }
+    async fn swap(&self, key: &str, expected: Option<&str>, new: Option<&str>, expiry: Expiry)
+        -> StorageResult<bool> { /* … */ }
+    // set, delete, take, expire, ttl
 }
 ```
 
@@ -1131,7 +1112,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .timeout(2_592_000)                  // token validity (s); -1 =永久
     .active_timeout(-1)                  // inactivity freeze (s); -1 = off
     .dynamic_active_timeout(false)       // per-token dynamic active_timeout
-    .auto_renew(true)                    // auto-renew on access
+    .auto_renew(false)                   // auto-renew on access
     .token_style(TokenStyle::Uuid)       // Uuid/SimpleUuid/Random32/64/128/Jwt/Hash/Timestamp/Tik
     // ── concurrency / multi-login ───────────────────────
     .is_concurrent(true)                 // allow concurrent logins
@@ -1140,6 +1121,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .overflow_logout_mode(LogoutMode::Logout)            // Logout/KickOut/Replaced
     .replaced_login_exit_mode(ReplacedLoginExitMode::OldDevice) // OldDevice/NewDevice
     .replaced_range(ReplacedRange::CurrDeviceType)       // CurrDeviceType/AllDeviceType
+    .max_logins_per_account(256)         // hard cap on login records; the oldest is logged out
     // ── storage key prefix ──────────────────────────────
     .storage_key_prefix("sa:")           // prefix for ALL storage keys (default "sa:")
     // ── token-session behavior ──────────────────────────
@@ -1152,7 +1134,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .jwt_algorithm("HS256")
     .jwt_issuer("my-app")
     .jwt_audience("my-clients")
-    .jwt_fallback_on_error(true)         // fall back to UUID if JWT generation fails
+    .jwt_fallback_on_error(false)        // fall back to UUID if JWT generation fails
     // ── replay protection / refresh token ───────────────
     .enable_nonce(false)
     .nonce_timeout(-1)
@@ -1173,7 +1155,8 @@ HTTP `Bearer ` header prefix.
 | Data | Key pattern |
 | --- | --- |
 | Token | `{prefix}token:{token}` |
-| Login → token mapping | `{prefix}login:token:{login_id}` |
+| Logins of an account | `{prefix}acct:{login_id}` |
+| Refresh token | `{prefix}refresh:{refresh_token}` |
 | Session | `{prefix}session:{login_id}` |
 | Permissions | `{prefix}permission:{login_id}` |
 | Roles | `{prefix}role:{login_id}` |

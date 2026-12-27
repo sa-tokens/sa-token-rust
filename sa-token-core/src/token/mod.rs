@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 mod csprng;
 pub mod generator;
@@ -18,10 +19,35 @@ pub use generator::{TokenGenerator, generate_unique};
 pub use jwt::{JwtAlgorithm, JwtClaims, JwtManager};
 pub use validator::TokenValidator;
 
-/// Token 字节在请求内会被 TokenInfo / 上下文多次 Clone；用 Arc 避免复制。
-/// Token bytes are cloned across TokenInfo and request context; Arc avoids copying.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// 日志中代替 token 的短指纹：同一 token 指纹相同，可用于关联日志，但不能用来登录。
+///
+/// Short fingerprint that stands in for a token in logs. Equal tokens share one, so
+/// log lines can be correlated, yet it cannot be used to authenticate. Hashing happens
+/// in `Display`, hence only when the log line is actually emitted.
+pub(crate) struct TokenFingerprint<'a>(pub(crate) &'a str);
+
+impl std::fmt::Display for TokenFingerprint<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("#")?;
+        for byte in Sha256::digest(self.0.as_bytes()).iter().take(6) {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Token 字节在请求内会被 `TokenInfo` / 上下文多次 Clone；用 Arc 避免复制。
+/// Token bytes are cloned across `TokenInfo` and request context; Arc avoids copying.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TokenValue(Arc<str>);
+
+/// 只输出指纹；需要原值时用 `Display` 或 [`TokenValue::as_str`]。
+/// Prints a fingerprint only; use `Display` or [`TokenValue::as_str`] for the value.
+impl std::fmt::Debug for TokenValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "TokenValue({})", TokenFingerprint(&self.0))
+    }
+}
 
 impl TokenValue {
     /// Create a new instance | 创建新实例
@@ -31,6 +57,7 @@ impl TokenValue {
 
     /// `as_str` — as str | `as_str`
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -73,8 +100,8 @@ impl std::fmt::Display for TokenValue {
     }
 }
 
-/// 默认账号体系字符串只 intern 一次。这是 OnceLock 的正确用途（常量），不是替代 Arc。
-/// Intern the default login-type string once. A legitimate OnceLock use (a constant), not an Arc replacement.
+/// 默认账号体系字符串只 intern 一次。这是 `OnceLock` 的正确用途（常量），不是替代 Arc。
+/// Intern the default login-type string once. A legitimate `OnceLock` use (a constant), not an Arc replacement.
 pub fn intern_login_type(s: &str) -> Arc<str> {
     if s.is_empty() || s == crate::keys::LOGIN_TYPE_DEFAULT || s == "login" {
         static DEFAULT: OnceLock<Arc<str>> = OnceLock::new();
@@ -85,7 +112,7 @@ pub fn intern_login_type(s: &str) -> Arc<str> {
     Arc::from(s)
 }
 
-/// Serde helpers for `Arc<str>` (serde has no built-in Arc<str> without `rc` + owned form).
+/// Serde helpers for `Arc<str>` (serde has no built-in `Arc<str>` without `rc` + owned form).
 /// `Arc<str>` 的 serde 辅助（无内置支持时走 String 往返）。
 mod arc_str_serde {
     use serde::{Deserialize, Deserializer, Serializer};
@@ -123,7 +150,7 @@ mod arc_str_serde {
 /// - `nonce`: 防重放攻击的一次性令牌 | One-time token for replay attack prevention
 /// - `refresh_token`: 用于刷新的长期令牌 | Long-term token for refresh
 /// - `refresh_token_expire_time`: Refresh Token 过期时间 | Refresh token expiration time
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct TokenInfo {
     /// Token 值 | Token value
     pub token: TokenValue,
@@ -166,7 +193,25 @@ pub struct TokenInfo {
     /// 单 token 闲置超时（秒）。仅 `dynamic_active_timeout` 打开时使用。
     #[serde(default)]
     pub active_timeout_override: Option<i64>,
+
+    /// 该登录在账号记录中的登记上限（`login_uid` 存在时，`None` 表示永久）。
+    /// 由框架维护，业务代码不应修改：续期超过它之前必须先延长账号记录。
+    ///
+    /// Until when the account record is guaranteed to list this login; `None` means
+    /// permanent once `login_uid` is set. Framework-managed: renewing past it must extend
+    /// the account record first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registered_until: Option<DateTime<Utc>>,
+
+    /// 一次登录的稳定标识，刷新 token 后不变。0.2 写入的 token 没有它。
+    /// Stable id of the login, unchanged by refreshes. Absent on tokens written by 0.2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_uid: Option<String>,
 }
+
+crate::redact::redacted_debug!(TokenInfo {
+    token, login_id, login_type, create_time, last_active_time, expire_time, device, extra_data, nonce, refresh_token_expire_time, active_timeout_override, registered_until, login_uid
+} secret { refresh_token });
 
 impl TokenInfo {
     /// Create a new instance | 创建新实例
@@ -185,21 +230,25 @@ impl TokenInfo {
             refresh_token: None,
             refresh_token_expire_time: None,
             active_timeout_override: None,
+            registered_until: None,
+            login_uid: None,
         }
     }
 
     /// Idle limit actually used for freeze checks.
     /// 冻结检查实际使用的闲置上限。
+    #[must_use]
     pub fn effective_active_timeout(&self, config: &crate::config::SaTokenConfig) -> i64 {
-        if config.dynamic_active_timeout {
+        if config.token.dynamic_active_timeout {
             self.active_timeout_override
-                .unwrap_or(config.active_timeout)
+                .unwrap_or(config.token.active_timeout)
         } else {
-            config.active_timeout
+            config.token.active_timeout
         }
     }
 
     /// `is_expired` — is expired | `is_expired`
+    #[must_use]
     pub fn is_expired(&self) -> bool {
         if let Some(expire_time) = self.expire_time {
             Utc::now() > expire_time
@@ -217,6 +266,7 @@ impl TokenInfo {
     /// 空闲超过 `active_timeout` 时为 true。
     ///
     /// `active_timeout <= 0` means never freeze; otherwise compares now vs `last_active_time`.
+    #[must_use]
     pub fn is_freeze(&self, active_timeout: i64) -> bool {
         if active_timeout <= 0 {
             return false;
@@ -228,9 +278,36 @@ impl TokenInfo {
     }
 }
 
+/// Token 签名
+#[derive(Debug, Clone)]
+pub struct TokenSign {
+    /// `value` | `value`
+    pub value: String,
+    /// Device / terminal label | 设备/终端标识
+    pub device: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 调试输出不得泄露 token、密钥 | Debug output must not leak tokens or keys
+    #[test]
+    fn debug_output_hides_secrets() {
+        let mut info = TokenInfo::new(TokenValue::new("access-secret"), "u1");
+        info.refresh_token = Some("refresh-secret".to_string());
+        let config = crate::SaTokenConfig::builder()
+            .jwt_secret_key("jwt-secret")
+            .sign_secret_key("sign-secret")
+            .build_config();
+        let event = crate::SaTokenEvent::login("u1", "event-secret");
+
+        let rendered = format!("{info:?} {config:?} {event:?}");
+
+        assert!(!rendered.contains("-secret"), "{rendered}");
+        assert!(rendered.contains("u1") && rendered.contains("TokenValue(#"));
+        assert!(rendered.contains("secret_key: ***"));
+    }
 
     #[test]
     fn test_is_freeze_respects_active_timeout() {
@@ -240,13 +317,4 @@ mod tests {
         assert!(!info.is_freeze(-1));
         assert!(!info.is_freeze(0));
     }
-}
-
-/// Token 签名
-#[derive(Debug, Clone)]
-pub struct TokenSign {
-    /// `value` | `value`
-    pub value: String,
-    /// Device / terminal label | 设备/终端标识
-    pub device: Option<String>,
 }

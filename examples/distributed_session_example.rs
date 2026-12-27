@@ -4,29 +4,16 @@
 //! Distributed storage **must** use `from_dao(manager.dao())` (same Dao as login).
 //! 分布式存储必须 `from_dao(manager.dao())`，与登录共用同一 Dao。
 //!
-//! ## 导入方式
-//!
-//! ### 方式1: 独立使用核心库（本示例）
-//! ```ignore
-//! use sa_token_core::{DistributedSessionManager, ServiceCredential, ...};
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）
-//! ```toml
-//! [dependencies]
-//! sa-token-plugin-axum = "0.2.0"
-//! ```
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // 分布式 Session 功能已重新导出！
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example distributed_session_example --features online
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use chrono::Utc;
-use sa_token_core::{
-    DistributedSessionManager, InMemoryDistributedStorage, SaTokenConfig, SaTokenManager,
-    ServiceCredential,
-};
+use sa_token_core::{SaTokenConfig, SaTokenDao};
+use sa_token_online::{DistributedSessionManager, SaStorageDistributedStorage, ServiceCredential};
 use sa_token_storage_memory::MemoryStorage;
 use std::sync::Arc;
 use std::time::Duration;
@@ -44,24 +31,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Same backend as the Manager so login-created sessions are visible to other services.
     // 与 Manager 共用后端，登录写入的会话才能被其它服务读到。
-    let dist_storage = Arc::new(sa_token_core::SaStorageDistributedStorage::from_dao(
-        Arc::new(sa_token_core::dao::SaTokenDao::new(
-            storage.clone(),
-            Arc::new(config.clone()),
-        )),
-    ));
+    let dist_storage = Arc::new(SaStorageDistributedStorage::from_dao(Arc::new(
+        SaTokenDao::new(storage.clone(), Arc::new(config.clone())),
+    )));
     let dist_manager = Arc::new(DistributedSessionManager::new(
         dist_storage,
         "service-main".to_string(),
         Duration::from_secs(3600),
     ));
 
-    let manager_with_dist =
-        SaTokenManager::new(storage.clone(), config).with_distributed_manager(dist_manager.clone());
-
-    // InMemoryDistributedStorage is process-local only (not cross-instance).
-    // InMemoryDistributedStorage 仅进程内，不能跨实例。
-    let _ = InMemoryDistributedStorage::new();
+    // 登录和登出时同步分布式会话 | Keep distributed sessions in step with logins
+    let manager_with_dist = SaTokenConfig::builder()
+        .storage(storage)
+        .hook(dist_manager.clone())
+        .build_local();
 
     println!("1. Register Multiple Services");
 
@@ -100,7 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("   ✓ Service verified: {}", cred.service_name);
             println!("   Permissions: {:?}", cred.permissions);
         }
-        Err(e) => println!("   ✗ Verification failed: {}", e),
+        Err(e) => println!("   ✗ Verification failed: {e}"),
     }
 
     match dist_manager
@@ -147,13 +130,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .get_attribute(&session1.session_id, "user_role")
         .await?
     {
-        println!("   user_role: {}", role);
+        println!("   user_role: {role}");
     }
     if let Some(dept) = dist_manager
         .get_attribute(&session1.session_id, "department")
         .await?
     {
-        println!("   department: {}\n", dept);
+        println!("   department: {dept}\n");
     }
 
     println!("6. Refresh Session");
@@ -172,10 +155,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("   Created second session for user123");
 
-    let sessions = dist_manager.get_sessions_by_login_id("user123").await?;
-    println!("   Total sessions for user123: {}", sessions.len());
-    for (i, session) in sessions.iter().enumerate() {
-        println!("   Session {}: {}", i + 1, session.session_id);
+    let user_sessions = dist_manager.get_sessions_by_login_id("user123").await?;
+    println!("   Total sessions for user123: {}", user_sessions.len());
+    for (i, entry) in user_sessions.iter().enumerate() {
+        println!("   Session {}: {}", i + 1, entry.session_id);
     }
     println!();
 
@@ -200,7 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dept_after = dist_manager
         .get_attribute(&session1.session_id, "department")
         .await?;
-    println!("   Department after removal: {:?}\n", dept_after);
+    println!("   Department after removal: {dept_after:?}\n");
 
     println!("10. Delete Single Session");
     dist_manager.delete_session(&session2.session_id).await?;

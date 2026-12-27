@@ -1,123 +1,134 @@
-// Author: 金书记 | Author: Jin Shuji
-//! Optional interval cleanup. Disabled by default — never auto-spawn from Manager::new.
-//! 可选定时清理。默认关闭 —— 禁止在 Manager::new 里自动 spawn。
+//! 可选的定时清理，默认关闭 | Optional periodic cleanup, off by default
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
-use tokio::time;
+use tokio::time::{self, MissedTickBehavior};
 
+use crate::error::SaTokenResult;
 use crate::nonce::NonceManager;
-use crate::online::OnlineManager;
 
-/// Cleanup switches | 清理开关
-#[derive(Debug, Clone)]
+/// 一项定期执行的清理 | A piece of cleanup that runs periodically
+#[async_trait]
+pub trait CleanupTask: Send + Sync {
+    /// 用于日志的名称 | Name used in logs
+    fn name(&self) -> &str;
+
+    /// 执行一次；失败只记日志，下个周期再试 | Run once; failures are logged and retried next time
+    async fn run(&self) -> SaTokenResult<()>;
+}
+
+#[async_trait]
+impl CleanupTask for NonceManager {
+    fn name(&self) -> &'static str {
+        "nonce"
+    }
+
+    async fn run(&self) -> SaTokenResult<()> {
+        self.cleanup_expired().await.map(drop)
+    }
+}
+
+/// 清理设置 | Cleanup settings
+#[derive(Clone)]
+#[non_exhaustive]
 pub struct CleanupConfig {
-    /// Master switch; false means spawn() returns a no-op handle.
-    /// 总开关；false 时 spawn 返回空操作句柄。
+    /// 总开关，默认关闭 | Master switch, off by default
     pub enabled: bool,
-    /// `interval` | `interval`
+    /// 两次清理的间隔，默认 5 分钟；为零时按 1 毫秒处理
+    /// Interval between runs, 5 minutes by default; zero counts as one millisecond
     pub interval: Duration,
-    /// `cleanup_nonce` | `cleanup_nonce`
+    /// 是否清理 nonce，默认开启 | Whether to clean up nonces, on by default
     pub cleanup_nonce: bool,
-    /// Best-effort prune of online indexes (list members whose record expired).
-    /// 尽力修剪在线索引（记录已过期的列表成员）。
-    pub cleanup_online: bool,
+    tasks: Vec<Arc<dyn CleanupTask>>,
+}
+
+impl std::fmt::Debug for CleanupConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<_> = self.tasks.iter().map(|t| t.name()).collect();
+        f.debug_struct("CleanupConfig")
+            .field("enabled", &self.enabled)
+            .field("interval", &self.interval)
+            .field("cleanup_nonce", &self.cleanup_nonce)
+            .field("tasks", &names)
+            .finish()
+    }
 }
 
 impl Default for CleanupConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            interval: Duration::from_secs(300),
+            interval: Duration::from_mins(5),
             cleanup_nonce: true,
-            cleanup_online: true,
+            tasks: Vec::new(),
         }
     }
 }
 
-/// Handle that can be asked to stop without aborting in-flight IO blindly.
-/// 可协作停止的句柄，避免直接 abort 中断进行中的 IO。
-pub struct BackgroundCleanupTask {
-    stop: watch::Sender<bool>,
-    /// Kept so the task is not detached without a way to observe join later.
-    /// 保留句柄，便于后续观察 join；协作停止靠 `stop` 信号。
-    #[allow(dead_code)]
-    handle: Option<JoinHandle<()>>,
+impl CleanupConfig {
+    /// 已开启的设置，按给定间隔执行 | Enabled settings with the given interval
+    #[must_use]
+    pub fn every(interval: Duration) -> Self {
+        Self {
+            enabled: true,
+            interval,
+            ..Self::default()
+        }
+    }
+
+    /// 追加一项清理，例如在线用户管理器 | Add a task, such as an online-user manager
+    #[must_use]
+    pub fn task(mut self, task: Arc<dyn CleanupTask>) -> Self {
+        self.tasks.push(task);
+        self
+    }
 }
 
-impl std::fmt::Debug for BackgroundCleanupTask {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("BackgroundCleanupTask { .. }")
-    }
+/// 运行中的清理任务；丢弃它会停止清理，正在执行的一轮会先完成。
+/// A running cleanup. Dropping it stops the cleanup after the current run.
+#[derive(Debug)]
+pub struct BackgroundCleanupTask {
+    stop: watch::Sender<bool>,
 }
 
 impl BackgroundCleanupTask {
-    /// `spawn` — spawn | `spawn`
-    pub fn spawn(
-        config: CleanupConfig,
-        nonce: Option<Arc<NonceManager>>,
-        online: Option<Arc<OnlineManager>>,
-    ) -> Self {
-        let (stop, rx) = watch::channel(false);
-        if !config.enabled {
-            return Self { stop, handle: None };
-        }
-
-        let handle = tokio::spawn(async move {
-            let mut ticker = time::interval(config.interval);
-            ticker.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
-            let mut rx = rx;
-            loop {
-                tokio::select! {
-                    _ = ticker.tick() => {
-                        if config.cleanup_nonce {
-                            if let Some(n) = &nonce {
-                                if let Err(e) = n.cleanup_expired().await {
-                                    tracing::warn!(error = %e, "nonce cleanup failed");
-                                }
-                            }
-                        }
-                        if config.cleanup_online {
-                            if let Some(o) = &online {
-                                match o.get_online_users().await {
-                                    Ok(users) => {
-                                        for uid in users {
-                                            if let Err(e) = o.get_user_sessions(&uid).await {
-                                                tracing::warn!(error = %e, login_id = %uid, "online prune failed");
-                                            }
-                                        }
-                                    }
-                                    Err(e) => tracing::warn!(error = %e, "online list failed during cleanup"),
-                                }
-                            }
-                        }
-                    }
-                    _ = rx.changed() => {
-                        if *rx.borrow() {
-                            break;
-                        }
+    /// 启动清理；`config.enabled` 为 `false` 时返回一个空句柄。
+    /// Start the cleanup; an inert handle is returned unless `config.enabled`.
+    pub(crate) fn spawn(config: CleanupConfig, nonce: NonceManager) -> Self {
+        let (stop, mut stopped) = watch::channel(false);
+        if config.enabled {
+            let mut tasks = config.tasks;
+            if config.cleanup_nonce {
+                tasks.push(Arc::new(nonce));
+            }
+            let mut ticker = time::interval(config.interval.max(Duration::from_millis(1)));
+            ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = ticker.tick() => run_all(&tasks).await,
+                        // 句柄被丢弃时返回错误，同样停止 | An error means the handle is gone
+                        _ = stopped.changed() => break,
                     }
                 }
-            }
-        });
-
-        Self {
-            stop,
-            handle: Some(handle),
+            });
         }
+        Self { stop }
     }
 
-    /// Cooperative stop | 协作停止
+    /// 停止清理 | Stop the cleanup
     pub fn shutdown(&self) {
-        let _ = self.stop.send(true);
+        self.stop.send_replace(true);
     }
 }
 
-impl Drop for BackgroundCleanupTask {
-    fn drop(&mut self) {
-        let _ = self.stop.send(true);
+async fn run_all(tasks: &[Arc<dyn CleanupTask>]) {
+    for task in tasks {
+        if let Err(error) = task.run().await {
+            tracing::warn!(task = task.name(), %error, "cleanup failed");
+        }
     }
 }

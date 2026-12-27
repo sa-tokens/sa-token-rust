@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 /// 登录设备终端信息
 ///
-/// 不 derive Eq——extra_data 含 serde_json::Value（浮点数不满足 Eq）
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// 不 derive Eq——`extra_data` 含 `serde_json::Value`（浮点数不满足 Eq）
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SaTerminalInfo {
     /// 登录会话索引值：该账号第几个登录的设备，从 1 开始
     pub index: i32,
@@ -28,6 +28,10 @@ pub struct SaTerminalInfo {
     pub create_time: i64,
 }
 
+crate::redact::redacted_debug!(SaTerminalInfo {
+    index, device_type, device_id, extra_data, create_time
+} secret { token_value });
+
 impl SaTerminalInfo {
     /// 新建终端信息；`index` 由 `SaSession::add_terminal` 自动分配，此处传 0 占位即可
     pub fn new(token_value: impl Into<String>, device_type: impl Into<String>) -> Self {
@@ -42,12 +46,14 @@ impl SaTerminalInfo {
     }
 
     /// 链式设置设备唯一标识
+    #[must_use]
     pub fn with_device_id(mut self, device_id: impl Into<String>) -> Self {
         self.device_id = Some(device_id.into());
         self
     }
 
     /// 链式设置扩展数据
+    #[must_use]
     pub fn with_extra_data(mut self, extra: serde_json::Value) -> Self {
         self.extra_data = Some(extra);
         self
@@ -55,6 +61,7 @@ impl SaTerminalInfo {
 
     /// True when non-empty extra data is set.
     /// 是否设置了非空扩展数据。
+    #[must_use]
     pub fn have_extra_data(&self) -> bool {
         matches!(&self.extra_data, Some(v) if !v.is_null())
     }

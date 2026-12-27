@@ -1,6 +1,6 @@
 //! P0: Login / Logout / Kick-out / Multi-device integration tests.
 //!
-//! 覆盖 Manager 与 StpUtil 认证生命周期；失败路径匹配具体错误变体；
+//! 覆盖 Manager 与 `StpUtil` 认证生命周期；失败路径匹配具体错误变体；
 //! 过期用灰盒拨钟，禁止 sleep。
 
 mod common;
@@ -23,7 +23,7 @@ async fn test_login_creates_valid_token_with_login_id() {
     let mgr = setup::fresh_manager();
     let id = setup::unique_login_id("user");
     let token = mgr.login(&id).await.expect("login");
-    assert!(!token.as_str().is_empty());
+    assert_ne!(token.as_str(), "");
     setup::assert_logged_in(&mgr, &token, &id).await;
 }
 
@@ -131,12 +131,8 @@ async fn test_is_share_different_device_different_tokens() {
         .await
         .expect("mobile");
     // share=true 时第二次 login（含 device）可能复用映射；若复用则同 token，否则两 token 都有效
-    if t_web.as_str() == t_mobile.as_str() {
-        assert!(mgr.is_valid(&t_web).await);
-    } else {
-        assert!(mgr.is_valid(&t_web).await);
-        assert!(mgr.is_valid(&t_mobile).await);
-    }
+    assert!(mgr.is_valid(&t_web).await);
+    assert!(mgr.is_valid(&t_mobile).await);
 }
 
 #[tokio::test]
@@ -283,9 +279,7 @@ async fn test_stp_util_login_and_logout() {
     let id = setup::unique_login_id("stp");
     let token = StpUtil::login(&id).await.expect("login");
     setup::assert_stp_logged_in(&token, &id).await;
-    StpUtil::logout_by_token(&token)
-        .await
-        .expect("logout_by_token");
+    StpUtil::logout(&token).await.expect("logout_by_token");
     assert!(!StpUtil::is_login(&token).await);
 }
 
@@ -294,7 +288,9 @@ async fn test_stp_util_login_and_logout() {
 async fn test_stp_util_login_with_type() {
     init();
     let id = setup::unique_login_id("admin");
-    let token = StpUtil::login_with_type(&id, "admin")
+    let token = StpUtil::stp_logic("admin")
+        .expect("manager")
+        .login(&id)
         .await
         .expect("login_with_type");
     let info = StpUtil::get_token_info(&token).await.expect("info");

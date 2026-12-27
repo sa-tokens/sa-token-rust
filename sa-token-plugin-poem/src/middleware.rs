@@ -1,117 +1,78 @@
-// Author: 金书记
-//
-//! Poem 中间件实现
+//! 中间件 | Middleware
+
+use poem::{Endpoint, Error, Middleware, Request, Response, Result};
+use sa_token_core::{SaTokenConfig, SaTokenContext, SaTokenError};
+use sa_token_plugin_common::{Guarded, RequestGuard, http_response_for, store_context};
 
 use crate::adapter::PoemRequestAdapter;
-use poem_03::{
-    Endpoint, IntoResponse, Middleware, Request, Response, Result as PoemResult, http::StatusCode,
-};
-use sa_token_core::router::run_auth_flow;
-use sa_token_plugin_common::{SaLoginId, SaTokenState, rejection};
 
-/// sa-token 基础中间件 - 提取并验证 token
-pub struct SaTokenMiddleware {
-    state: SaTokenState,
+/// 把错误转为响应，见 [`http_rejection_for`](sa_token_plugin_common::http_rejection_for)。
+/// Turn an error into a response, see
+/// [`http_rejection_for`](sa_token_plugin_common::http_rejection_for).
+#[must_use]
+pub fn sa_token_error_response(err: &SaTokenError) -> Response {
+    let (parts, body) = http_response_for::<Vec<u8>>(err).into_parts();
+    let mut response = Response::default();
+    response.set_status(parts.status);
+    *response.headers_mut() = parts.headers;
+    response.set_body(body);
+    response
 }
 
-impl SaTokenMiddleware {
-    pub fn new(state: SaTokenState) -> Self {
-        Self { state }
+/// 同 [`sa_token_error_response`]，包装为 Poem 错误，可以用 `?` 返回。
+/// Like [`sa_token_error_response`], wrapped as a Poem error to return with `?`.
+#[must_use]
+pub fn sa_token_error(err: &SaTokenError) -> Error {
+    Error::from_response(sa_token_error_response(err))
+}
+
+/// 按配置取出请求携带的 token，不校验 | Take the token of a request as configured, unvalidated
+#[must_use]
+pub fn extract_token_from_request(req: &Request, config: &SaTokenConfig) -> Option<String> {
+    sa_token_core::extract_token_from(&PoemRequestAdapter::new(req), config)
+}
+
+/// 本 crate 所有中间件产生的端点 | The endpoint every middleware of this crate produces
+#[derive(Debug)]
+pub struct GuardEndpoint<E> {
+    inner: E,
+    guard: RequestGuard,
+}
+
+impl<E: Endpoint> Endpoint for GuardEndpoint<E> {
+    type Output = E::Output;
+
+    async fn call(&self, mut req: Request) -> Result<Self::Output> {
+        let pending = self.guard.begin(&PoemRequestAdapter::new(&req));
+        let context = pending.finish().await.map_err(|e| sa_token_error(&e))?;
+        store_context(req.extensions_mut(), &context);
+        SaTokenContext::scope(context, self.inner.call(req)).await
     }
 }
 
-impl<E: Endpoint> Middleware<E> for SaTokenMiddleware {
-    type Output = SaTokenMiddlewareImpl<E>;
+sa_token_plugin_common::guard_types!();
 
-    fn transform(&self, ep: E) -> Self::Output {
-        SaTokenMiddlewareImpl {
-            ep,
-            state: self.state.clone(),
+/// [`SaTokenLayer`] 的另一个名字 | Another name of [`SaTokenLayer`]
+pub type SaTokenMiddleware = SaTokenLayer;
+
+macro_rules! impl_middleware {
+    ($($name:ident),+) => {$(
+        impl<E: Endpoint> Middleware<E> for $name {
+            type Output = GuardEndpoint<E>;
+
+            fn transform(&self, ep: E) -> Self::Output {
+                GuardEndpoint {
+                    inner: ep,
+                    guard: self.guard().into_owned(),
+                }
+            }
         }
-    }
+    )+};
 }
 
-pub struct SaTokenMiddlewareImpl<E> {
-    ep: E,
-    state: SaTokenState,
-}
-
-impl<E: Endpoint> Endpoint for SaTokenMiddlewareImpl<E> {
-    type Output = Response;
-
-    async fn call(&self, mut req: Request) -> PoemResult<Self::Output> {
-        let adapter = PoemRequestAdapter::new(&req);
-        let flow = run_auth_flow(&adapter, &self.state.manager, None).await;
-
-        if let Some(t) = &flow.token {
-            req.extensions_mut().insert(t.clone());
-        }
-        if let Some(id) = &flow.login_id {
-            req.extensions_mut().insert(SaLoginId(id.clone()));
-        }
-
-        let result = flow.run(self.ep.call(req)).await;
-
-        match result {
-            Ok(resp) => Ok(resp.into_response()),
-            Err(e) => Err(e),
-        }
-    }
-}
-
-/// sa-token 登录检查中间件 - 强制要求登录
-pub struct SaCheckLoginMiddleware {
-    state: SaTokenState,
-}
-
-impl SaCheckLoginMiddleware {
-    pub fn new(state: SaTokenState) -> Self {
-        Self { state }
-    }
-}
-
-impl<E: Endpoint> Middleware<E> for SaCheckLoginMiddleware {
-    type Output = SaCheckLoginMiddlewareImpl<E>;
-
-    fn transform(&self, ep: E) -> Self::Output {
-        SaCheckLoginMiddlewareImpl {
-            ep,
-            state: self.state.clone(),
-        }
-    }
-}
-
-pub struct SaCheckLoginMiddlewareImpl<E> {
-    ep: E,
-    state: SaTokenState,
-}
-
-impl<E: Endpoint> Endpoint for SaCheckLoginMiddlewareImpl<E> {
-    type Output = Response;
-
-    async fn call(&self, mut req: Request) -> PoemResult<Self::Output> {
-        let adapter = PoemRequestAdapter::new(&req);
-        let flow = run_auth_flow(&adapter, &self.state.manager, None).await;
-
-        if flow.token.is_none() || flow.login_id.is_none() {
-            return Ok(Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .header("Content-Type", rejection::CONTENT_TYPE_JSON)
-                .body(rejection::unauthorized_json().to_string()));
-        }
-
-        if let Some(t) = &flow.token {
-            req.extensions_mut().insert(t.clone());
-        }
-        if let Some(id) = &flow.login_id {
-            req.extensions_mut().insert(SaLoginId(id.clone()));
-        }
-
-        let result = flow.run(self.ep.call(req)).await;
-
-        match result {
-            Ok(resp) => Ok(resp.into_response()),
-            Err(e) => Err(e),
-        }
-    }
-}
+impl_middleware!(
+    SaTokenLayer,
+    SaCheckLoginMiddleware,
+    SaCheckPermissionMiddleware,
+    SaCheckRoleMiddleware
+);

@@ -26,11 +26,14 @@ Storage interface for tokens and sessions. Prefer calling through `SaTokenDao` i
 #[async_trait]
 pub trait SaStorage: Send + Sync {
     async fn get(&self, key: &str) -> StorageResult<Option<String>>;
-    async fn set(&self, key: &str, value: &str, ttl: Option<Duration>) -> StorageResult<()>;
-    async fn delete(&self, key: &str) -> StorageResult<()>;
-    async fn get_del(&self, key: &str) -> StorageResult<Option<String>>;
-    async fn scan(&self, pattern: &str, cursor: u64, limit: usize) -> StorageResult<ScanPage>;
-    // … CAS, list_*, set_if_absent — see SaStorage in this crate
+    async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()>;
+    async fn delete(&self, key: &str) -> StorageResult<bool>;
+    async fn take(&self, key: &str) -> StorageResult<Option<String>>;
+    async fn swap(&self, key: &str, expected: Option<&str>, new: Option<&str>, expiry: Expiry)
+        -> StorageResult<bool>;
+    async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool>;
+    async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>>;
+    // Everything else has a default; lists and scans are declared via `capabilities()`
 }
 ```
 
@@ -54,23 +57,7 @@ pub trait SaResponse {
 
 ## Implementing Custom Storage
 
-```rust
-use sa_token_adapter::storage::{SaStorage, StorageResult};
-use async_trait::async_trait;
-
-pub struct MyStorage {
-    // Your storage fields
-}
-
-#[async_trait]
-impl SaStorage for MyStorage {
-    async fn get(&self, key: &str) -> StorageResult<Option<String>> {
-        // Your implementation
-    }
-    
-    // Implement other required methods...
-}
-```
+Implement the seven required methods, declare optional features in `capabilities()`, and verify the result with [`sa-token-storage-testkit`](../sa-token-storage-testkit). The rules are in the `SaStorage` docs and the [storage guide](../doc/guide/storage.md).
 
 ## Author
 

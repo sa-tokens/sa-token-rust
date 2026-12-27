@@ -17,7 +17,7 @@
 `jwt_fallback_on_error` 默认 **`false`**：JWT 生成失败会直接报错，不会静默退化成 UUID。仅在你明确接受降级时再打开。
 
 ```rust
-use sa_token_core::{SaTokenConfig, TokenStyle};
+use sa_token_core::{SaTokenConfig, config::TokenStyle};
 use sa_token_storage_memory::MemoryStorage;
 use std::sync::Arc;
 

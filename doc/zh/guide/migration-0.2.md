@@ -6,6 +6,10 @@
 
 设计灵感来自 Dromara sa-token；本仓库为独立实现（MIT OR Apache-2.0），见 `NOTICE`。
 
+::: tip 升级到 0.3
+0.2 到 0.3 的改动见 [MIGRATION_0.2.md](https://github.com/sa-tokens/sa-token-rust/blob/main/MIGRATION_0.2.md)。已有登录继续有效。
+:::
+
 ## 可能静默影响生产的行为
 
 ### `auto_renew` 默认 `false`
@@ -72,7 +76,7 @@ TokenInfo、Session、Nonce、OAuth2/SSO 等存储载荷经 `SaTokenConfig.seria
 | `SaStorage::keys` | `SaStorage::scan` 直到 `next_cursor == 0` |
 | 服务直接握 `SaStorage` | `SaTokenDao`（`set_object` / `get_object` / `cas` / `list_*`） |
 | `sa-token-plugin-*-core` | `sa-token-plugin-common`（`SaTokenState`） |
-| `FrameworkAdapter` | `sa_token_adapter::plugin::SaTokenPlugin` |
+| `FrameworkAdapter` | 无（0.2 改为 `SaTokenPlugin`，0.3 已删除） |
 | `init_manager` 主路径 | `try_init_manager` → `Result` |
 | `put_stp_logic` / 全局注册 | **废弃空操作** — 改用 `SaLogic::new` / `StpUtil::stp_logic`（廉价 Clone 门面，无注册表） |
 | 进程内 OAuth2/SSO `HashMap` | Dao 后端存储 |

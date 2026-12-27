@@ -1,30 +1,26 @@
 # sa-token-plugin-warp
 
-Warp framework integration for sa-token-rust.
-
-## Features
-
-- ⚡ **Filter-based**: Built for Warp's filter system
-- 🎯 **Composable**: Easy to combine with other filters
-- 🔧 **Flexible**: Type-safe authentication
-- 🛡️ **Complete**: Full auth support
-
-## Installation
+sa-token-rust 的 Warp 集成 | Warp integration for sa-token-rust
 
 ```toml
 [dependencies]
-sa-token-plugin-warp = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-warp = "0.2.1"
 warp = "0.3"
-tokio = { version = "1", features = ["full"] }
 ```
 
-## Quick Start
-
-```rust
-use warp::Filter;
-use sa_token_plugin_warp::{SaTokenState, sa_token_filter};
-use sa_token_storage_memory::MemoryStorage;
+```rust,no_run
+use std::convert::Infallible;
 use std::sync::Arc;
+
+use sa_token_plugin_warp::*;
+use warp::Filter;
+
+async fn me(token: TokenData) -> Result<String, Infallible> {
+    // 读取当前请求的 `StpUtil` 方法和宏需要在 `scope` 中运行
+    // Reading the current request through `StpUtil` or the macros needs to run inside `scope`
+    let login_id = token.scope(StpUtil::get_login_id_as_string()).await;
+    Ok(login_id.unwrap_or_default())
+}
 
 #[tokio::main]
 async fn main() {
@@ -32,31 +28,35 @@ async fn main() {
         .storage(Arc::new(MemoryStorage::new()))
         .timeout(7200)
         .build();
-    
-    let routes = warp::path("api")
-        .and(warp::path("user"))
-        .and(sa_token_filter(state))
-        .and_then(user_handler);
-    
-    warp::serve(routes)
-        .run(([127, 0, 0, 1], 3030))
-        .await;
+
+    let me = warp::path("me").and(sa_token_filter(state, None)).and_then(me);
+    warp::serve(me.recover(handle_sa_rejection)).run(([127, 0, 0, 1], 3000)).await;
 }
 ```
 
-## Version History
+Warp 的过滤器无法为其他过滤器建立上下文，因此处理函数要在 `TokenData::scope` 中运行，
+`StpUtil` 和宏才能取到当前登录。
 
-### 0.1.13
-- ✨ Added path-based authentication support for fine-grained access control
-- 🔧 Optimized middleware implementation, reduced code duplication
+A warp filter cannot establish a context for other filters, so run the handler in
+`TokenData::scope` when it uses `StpUtil` or the macros for the current
+request.
 
-### 0.1.11
-- Initial release with basic features
+- `sa_token_filter`：校验请求但不拦截；`sa_check_login_filter`：拦截路径规则要求登录而未登录的请求。
+- `with_auth`、`with_permission`、`with_role`：要求登录、权限或角色。
+- `handle_sa_rejection`：把拒绝转换为响应。未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503。
 
-## Author
+- `sa_token_filter` validates without rejecting; `sa_check_login_filter` rejects requests without
+  the login that the path rules require.
+- `with_auth`, `with_permission` and `with_role` require a login, permission or role.
+- `handle_sa_rejection` turns rejections into responses: 401 not logged in, 403 missing permission
+  or role, 428 safe-auth required, 503 storage failure.
 
-**金书记**
+| Feature | 作用 | Purpose |
+|---|---|---|
+| `warp-03`（默认） | Warp 0.3 | Warp 0.3 |
+| `memory`（默认） | 内存存储 | In-memory storage |
+| `redis` | Redis 存储 | Redis storage |
+| `database` | 实验性，不能保存登录态 | Experimental; cannot keep logins |
 
-## License
-
-Licensed under either of Apache-2.0 or MIT.
+更多说明见[框架集成指南](../doc/zh/guide/framework-integration.md)。
+See the [framework integration guide](../doc/guide/framework-integration.md) for more.

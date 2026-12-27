@@ -35,14 +35,14 @@
 //!   disable / refresh_user_index
 //! ```
 //!
-//! ## Type Safety: LoginId vs AccountNs (A3-2) | 类型安全：LoginId 与 AccountNs（A3-2）
+//! ## Type Safety: `LoginId` vs `AccountNs` (A3-2) | 类型安全：LoginId 与 AccountNs（A3-2）
 //!
 //! A historic bug class: callers computed `account_ns()` first, then passed the
-//! **already-namespaced** string into an API expecting a **raw** login_id, causing
+//! **already-namespaced** string into an API expecting a **raw** `login_id`, causing
 //! double namespacing under `JavaFourSegment`. The [`LoginId`] / [`AccountNs`]
 //! newtypes make this a **compile error** instead of a runtime data bug.
 //! 一类历史 bug：调用方先算出 `account_ns()`，再把**已命名空间化**的字符串传给期望
-//! **裸** login_id 的 API，在 `JavaFourSegment` 下造成双重命名空间化。
+//! **裸** `login_id` 的 API，在 `JavaFourSegment` 下造成双重命名空间化。
 //! [`LoginId`] / [`AccountNs`] newtype 将其从运行时数据 bug 变为**编译错误**。
 //!
 //! ## Performance Notes (A3-14, A3-15) | 性能说明（A3-14、A3-15）
@@ -65,8 +65,8 @@ use crate::config::SaTokenConfig;
 /// 由 [`SaKeys::account_ns`] 归一为裸 `login_id`，以保持向后兼容。
 pub const LOGIN_TYPE_DEFAULT: &str = "default";
 
-/// Canonical default account-system id `login`, stored as a bare login_id.
-/// 默认账号体系 id `login`，键中为裸 login_id。
+/// Canonical default account-system id `login`, stored as a bare `login_id`.
+/// 默认账号体系 id `login`，键中为裸 `login_id`。
 ///
 /// Also normalized to a bare `login_id`, so `"default"` and `"login"`
 /// produce identical three-segment keys.
@@ -91,11 +91,12 @@ const MAX_LOGIN_ID_LEN: usize = 512;
 
 /// Storage key construction error | 存储键构造错误
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyError {
     /// `login_id` is empty | `login_id` 为空
     EmptyLoginId,
 
-    /// `login_id` exceeds [`MAX_LOGIN_ID_LEN`] bytes | `login_id` 超过 [`MAX_LOGIN_ID_LEN`] 字节
+    /// `login_id` exceeds `MAX_LOGIN_ID_LEN` bytes | `login_id` 超过 `MAX_LOGIN_ID_LEN` 字节
     LoginIdTooLong {
         /// Actual byte length | 实际字节长度
         actual: usize,
@@ -153,12 +154,14 @@ impl LoginId {
 
     /// Borrows the underlying raw id | 借用底层裸 id
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
     /// Unwraps into the owned `String` | 解包为拥有所有权的 `String`
     #[inline]
+    #[must_use]
     pub fn into_inner(self) -> String {
         self.0
     }
@@ -206,12 +209,14 @@ impl AccountNs {
 
     /// Borrows the underlying namespaced id | 借用底层已命名空间化的 id
     #[inline]
+    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
     /// Unwraps into the owned `String` | 解包为拥有所有权的 `String`
     #[inline]
+    #[must_use]
     pub fn into_inner(self) -> String {
         self.0
     }
@@ -234,6 +239,7 @@ impl AsRef<str> for AccountNs {
 
 /// Storage key layout strategy | 存储键布局策略
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
 pub enum SaKeyLayout {
     /// Three-segment layout (Rust default) | 三段式布局（Rust 默认）
     ///
@@ -259,8 +265,8 @@ pub struct SaKeys {
     root: Arc<str>,
     /// Active layout strategy | 生效的布局策略
     layout: SaKeyLayout,
-    /// ThreeSegment 下 `"{root}token:"`，避免 scan 解析重复分配。
-    /// Cached `"{root}token:"` for ThreeSegment scan parsing.
+    /// `ThreeSegment` 下 `"{root}token:"`，避免 scan 解析重复分配。
+    /// Cached `"{root}token:"` for `ThreeSegment` scan parsing.
     token_colon: Arc<str>,
 }
 
@@ -292,25 +298,28 @@ impl SaKeys {
     }
 
     /// Builds from config, honouring `key_layout` (A3-1) | 从配置构建，遵循 `key_layout`（A3-1）
+    #[must_use]
     pub fn from_config(config: &SaTokenConfig) -> Self {
         match config.key_layout {
             SaKeyLayout::ThreeSegment => {
                 Self::with_layout(&config.storage_key_prefix, SaKeyLayout::ThreeSegment)
             }
             SaKeyLayout::JavaFourSegment => {
-                Self::with_layout(&config.token_name, SaKeyLayout::JavaFourSegment)
+                Self::with_layout(&config.token.name, SaKeyLayout::JavaFourSegment)
             }
         }
     }
 
     /// Returns the key root | 返回键根
     #[inline]
+    #[must_use]
     pub fn prefix(&self) -> &str {
         &self.root
     }
 
     /// Returns the active layout | 返回生效的布局
     #[inline]
+    #[must_use]
     pub fn layout(&self) -> SaKeyLayout {
         self.layout
     }
@@ -322,6 +331,7 @@ impl SaKeys {
 
     /// Normalizes `(login_type, login_id)` into a single key segment (A3-2, A3-16)
     /// 将 `(login_type, login_id)` 归一为单个键段（A3-2、A3-16）
+    #[must_use]
     pub fn account_ns(login_type: &str, login_id: &LoginId) -> AccountNs {
         let id = login_id.as_str();
 
@@ -350,6 +360,7 @@ impl SaKeys {
     /// Returns `true` for login types normalized to the bare id
     /// 对归一为裸 id 的账号体系返回 `true`
     #[inline]
+    #[must_use]
     pub fn is_default_login_type(login_type: &str) -> bool {
         login_type.is_empty() || login_type == LOGIN_TYPE_DEFAULT || login_type == LOGIN_TYPE_LOGIN
     }
@@ -467,6 +478,7 @@ impl SaKeys {
         since = "0.1.19",
         note = "Use a named key method (token_info / login_token / ...) so the key layout is respected"
     )]
+    #[must_use]
     pub fn make_key(&self, suffix: &str, id: &str) -> String {
         let mut out = String::with_capacity(self.root.len() + suffix.len() + id.len());
         out.push_str(&self.root);
@@ -477,26 +489,30 @@ impl SaKeys {
 
     // ==================== Token Global Keys | Token 全局键 ====================
 
-    /// Token → login_id mapping key | Token → login_id 映射键
+    /// Token → `login_id` mapping key | Token → `login_id` 映射键
     #[inline]
+    #[must_use]
     pub fn token_info(&self, token: &str) -> String {
         self.build_global("token", token, None)
     }
 
     /// Token key for a specific account system (A3-4) | 指定账号体系的 Token 键（A3-4）
     #[inline]
+    #[must_use]
     pub fn token_info_with_type(&self, login_type: &str, token: &str) -> String {
         self.build_global("token", token, Some(login_type))
     }
 
     /// Reverse token → id mapping key (Rust-specific) | 反向 token → id 映射键（Rust 独有）
     #[inline]
+    #[must_use]
     pub fn token_id_mapping(&self, token: &str) -> String {
         self.build_global("token-id", token, None)
     }
 
     /// Token-Session key | Token-Session 键
     #[inline]
+    #[must_use]
     pub fn token_session(&self, token: &str) -> String {
         self.build_global("token-session", token, None)
     }
@@ -504,12 +520,14 @@ impl SaKeys {
     /// Token-Session key for a specific account system (A3-4)
     /// 指定账号体系的 Token-Session 键（A3-4）
     #[inline]
+    #[must_use]
     pub fn token_session_with_type(&self, login_type: &str, token: &str) -> String {
         self.build_global("token-session", token, Some(login_type))
     }
 
     /// Last-active timestamp key | 最后活跃时间键
     #[inline]
+    #[must_use]
     pub fn last_active(&self, token: &str) -> String {
         self.build_global("last-active", token, None)
     }
@@ -517,26 +535,30 @@ impl SaKeys {
     /// Last-active key for a specific account system (A3-4)
     /// 指定账号体系的最后活跃时间键（A3-4）
     #[inline]
+    #[must_use]
     pub fn last_active_with_type(&self, login_type: &str, token: &str) -> String {
         self.build_global("last-active", token, Some(login_type))
     }
 
     // ==================== Account-Scoped Keys | 账号域键 ====================
 
-    /// login_id → token mapping key (Rust-specific) | login_id → token 映射键（Rust 独有）
+    /// `login_id` → token mapping key (Rust-specific) | `login_id` → token 映射键（Rust 独有）
     #[inline]
+    #[must_use]
     pub fn login_token(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("login:token", login_type, login_id)
     }
 
     /// Multi-device token index key (Rust-specific) | 多设备 token 索引键（Rust 独有）
     #[inline]
+    #[must_use]
     pub fn login_token_index(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("login:tokens", login_type, login_id)
     }
 
     /// Account-Session key | Account-Session 键
     #[inline]
+    #[must_use]
     pub fn account_session(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("session", login_type, login_id)
     }
@@ -548,19 +570,47 @@ impl SaKeys {
         self.build_from_ns("session", ns, "SaKeys::session_by_ns")
     }
 
+    /// 账号登录记录键 | Account login record key
+    #[inline]
+    #[must_use]
+    pub fn account_record(&self, login_type: &str, login_id: &str) -> String {
+        self.build_account("acct", login_type, login_id)
+    }
+
+    /// 旧版登录的截止时间键：在此之前签发、尚未登记的 token 一律作废。
+    /// Cut-off key: logins issued before it that were never registered are void.
+    #[inline]
+    #[must_use]
+    pub fn legacy_cutoff(&self, login_type: &str, login_id: &str) -> String {
+        self.build_account("acct-cut", login_type, login_id)
+    }
+
+    /// 扩展 crate 用它构造自己的键，前缀和布局规则与框架一致。
+    /// `category` 应带上扩展名以避免冲突，例如 `oauth2-code`。
+    ///
+    /// Builds keys for extension crates using the framework's prefix and layout. Put the
+    /// extension's name in `category`, e.g. `oauth2-code`, to avoid collisions.
+    #[must_use]
+    pub fn extension_key(&self, category: &str, id: &str) -> String {
+        self.build_global(category, id, None)
+    }
+
     /// Permission list key | 权限列表键
     #[inline]
+    #[must_use]
     pub fn permission(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("permission", login_type, login_id)
     }
 
     /// Role list key | 角色列表键
     #[inline]
+    #[must_use]
     pub fn role(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("role", login_type, login_id)
     }
 
     /// Account ban (disable) key | 账号封禁键
+    #[must_use]
     pub fn disable(&self, login_type: &str, login_id: &str, service: &str) -> String {
         match self.layout {
             SaKeyLayout::ThreeSegment => {
@@ -598,11 +648,13 @@ impl SaKeys {
     }
 
     /// Second-factor (safe) verification key | 二级认证键
+    #[must_use]
     pub fn safe(&self, token: &str, service: &str) -> String {
         self.safe_with_type(LOGIN_TYPE_LOGIN, token, service)
     }
 
     /// Second-factor key for a specific account system | 指定账号体系的二级认证键
+    #[must_use]
     pub fn safe_with_type(&self, login_type: &str, token: &str, service: &str) -> String {
         match self.layout {
             SaKeyLayout::ThreeSegment => {
@@ -630,18 +682,21 @@ impl SaKeys {
 
     /// Nonce replay-protection key | Nonce 防重放键
     #[inline]
+    #[must_use]
     pub fn nonce(&self, nonce_value: &str) -> String {
         self.build_global("nonce", nonce_value, None)
     }
 
     /// Refresh token key | Refresh Token 键
     #[inline]
+    #[must_use]
     pub fn refresh(&self, refresh_token: &str) -> String {
         self.build_global("refresh", refresh_token, None)
     }
 
     /// Per-account refresh token index key | 按账号的 Refresh Token 索引键
     #[inline]
+    #[must_use]
     pub fn refresh_user_index(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("refresh:user", login_type, login_id)
     }
@@ -653,50 +708,58 @@ impl SaKeys {
         self.build_from_ns("refresh:user", ns, "SaKeys::refresh_user_index_by_ns")
     }
 
-    /// OAuth2 client registration key | OAuth2 客户端注册键
+    /// `OAuth2` client registration key | `OAuth2` 客户端注册键
     #[inline]
+    #[must_use]
     pub fn oauth2_client(&self, client_id: &str) -> String {
         self.build_global("oauth2:client", client_id, None)
     }
 
-    /// OAuth2 authorization code key | OAuth2 授权码键
+    /// `OAuth2` authorization code key | `OAuth2` 授权码键
     #[inline]
+    #[must_use]
     pub fn oauth2_code(&self, code: &str) -> String {
         self.build_global("oauth2:code", code, None)
     }
 
-    /// OAuth2 access token key | OAuth2 访问令牌键
+    /// `OAuth2` access token key | `OAuth2` 访问令牌键
     #[inline]
+    #[must_use]
     pub fn oauth2_token(&self, access_token: &str) -> String {
         self.build_global("oauth2:token", access_token, None)
     }
 
-    /// OAuth2 refresh token key | OAuth2 刷新令牌键
+    /// `OAuth2` refresh token key | `OAuth2` 刷新令牌键
     #[inline]
+    #[must_use]
     pub fn oauth2_refresh(&self, refresh_token: &str) -> String {
         self.build_global("oauth2:refresh", refresh_token, None)
     }
 
     /// SSO ticket key | SSO 票据键
     #[inline]
+    #[must_use]
     pub fn sso_ticket(&self, ticket_id: &str) -> String {
         self.build_global("sso:ticket", ticket_id, None)
     }
 
     /// SSO session key | SSO 会话键
     #[inline]
+    #[must_use]
     pub fn sso_session(&self, login_id: &str) -> String {
         self.build_global("sso:session", login_id, None)
     }
 
     /// SSO login-token key | SSO 登录令牌键
     #[inline]
+    #[must_use]
     pub fn sso_login_token(&self, login_type: &str, login_id: &str) -> String {
         self.login_token(login_type, login_id)
     }
 
     /// Online-user record key | 在线用户记录键
     #[inline]
+    #[must_use]
     pub fn online(&self, login_id: &str, token: &str) -> String {
         let mut out = self.build_global("online", login_id, None);
         out.push(':');
@@ -707,6 +770,7 @@ impl SaKeys {
     /// Online-user record key for a specific account system (A3-13)
     /// 指定账号体系的在线用户记录键（A3-13）
     #[inline]
+    #[must_use]
     pub fn online_with_type(&self, login_type: &str, login_id: &str, token: &str) -> String {
         let mut out = self.build_account("online", login_type, login_id);
         out.push(':');
@@ -716,6 +780,7 @@ impl SaKeys {
 
     /// Online-user index key | 在线用户索引键
     #[inline]
+    #[must_use]
     pub fn online_index(&self, login_id: &str) -> String {
         self.build_global("online:index", login_id, None)
     }
@@ -723,6 +788,7 @@ impl SaKeys {
     /// Online-user index key for a specific account system.
     /// 指定账号体系的在线用户索引键。
     #[inline]
+    #[must_use]
     pub fn online_index_with_type(&self, login_type: &str, login_id: &str) -> String {
         self.build_account("online:index", login_type, login_id)
     }
@@ -730,24 +796,28 @@ impl SaKeys {
     /// Global unique set of currently online login ids (list primitive).
     /// 当前在线账号 ID 的全局去重集合（走列表原语）。
     #[inline]
+    #[must_use]
     pub fn online_users_set(&self) -> String {
         self.build_global("online", "users", None)
     }
 
     /// Distributed session key | 分布式会话键
     #[inline]
+    #[must_use]
     pub fn distributed_session(&self, session_id: &str) -> String {
         self.build_global("dsession", session_id, None)
     }
 
     /// Distributed session index key | 分布式会话索引键
     #[inline]
+    #[must_use]
     pub fn distributed_session_index(&self, login_id: &str) -> String {
         self.build_global("dsession:index", login_id, None)
     }
 
     /// Distributed service credential key | 分布式服务凭证键
     #[inline]
+    #[must_use]
     pub fn distributed_service(&self, service_id: &str) -> String {
         self.build_global("dservice", service_id, None)
     }
@@ -755,6 +825,7 @@ impl SaKeys {
     /// Current Same-Token storage key.
     /// 当前 Same-Token 存储键。
     #[inline]
+    #[must_use]
     pub fn same_token(&self) -> String {
         self.build_global("var", "same-token", None)
     }
@@ -762,6 +833,7 @@ impl SaKeys {
     /// Previous Same-Token storage key (grace window).
     /// 上一次 Same-Token 存储键（宽限期）。
     #[inline]
+    #[must_use]
     pub fn same_token_past(&self) -> String {
         self.build_global("var", "same-token-past", None)
     }
@@ -769,6 +841,7 @@ impl SaKeys {
     /// Request-sign nonce occupancy key (not the login nonce space).
     /// 请求签名 nonce 占位键（与登录 nonce 键空间分离）。
     #[inline]
+    #[must_use]
     pub fn sign_nonce(&self, nonce: &str) -> String {
         self.build_global("sign-nonce", nonce, None)
     }
@@ -776,6 +849,7 @@ impl SaKeys {
     /// Temp-token body key.
     /// 临时令牌体键。
     #[inline]
+    #[must_use]
     pub fn temp_token(&self, namespace: &str, token: &str) -> String {
         let mut cat = String::from("temp-token:");
         cat.push_str(namespace);
@@ -785,6 +859,7 @@ impl SaKeys {
     /// Temp-token reverse index (digest of the string value).
     /// 临时令牌反查索引（字符串 value 的摘要）。
     #[inline]
+    #[must_use]
     pub fn temp_index(&self, namespace: &str, value_digest: &str) -> String {
         let mut cat = String::from("temp-index:");
         cat.push_str(namespace);
@@ -795,6 +870,7 @@ impl SaKeys {
 
     /// Returns the key prefix for a category, layout-aware (A3-11)
     /// 返回某分类的键前缀，布局感知（A3-11）
+    #[must_use]
     pub fn category_prefix(&self, category: &str, login_type: Option<&str>) -> String {
         match self.layout {
             SaKeyLayout::ThreeSegment => {
@@ -817,11 +893,13 @@ impl SaKeys {
     /// Token key prefix, for scan-and-strip workflows (A3-11)
     /// Token 键前缀，用于「扫描后剥离」工作流（A3-11）
     #[inline]
+    #[must_use]
     pub fn token_key_prefix(&self, login_type: Option<&str>) -> String {
         self.category_prefix("token", login_type)
     }
 
     /// Glob pattern matching every token key (A3-11) | 匹配所有 token 键的 glob 模式（A3-11）
+    #[must_use]
     pub fn token_scan_pattern(&self, login_type: Option<&str>) -> String {
         let mut out = self.token_key_prefix(login_type);
         out.push('*');
@@ -829,6 +907,7 @@ impl SaKeys {
     }
 
     /// Glob pattern for any category (A3-11) | 任意分类的 glob 模式（A3-11）
+    #[must_use]
     pub fn scan_pattern(&self, category: &str, login_type: Option<&str>) -> String {
         let mut out = self.category_prefix(category, login_type);
         out.push('*');
@@ -845,7 +924,7 @@ impl SaKeys {
         // ThreeSegment 默认体系走缓存前缀，避免每次分配。
         // Default ThreeSegment uses the cached prefix to avoid allocation.
         if matches!(self.layout, SaKeyLayout::ThreeSegment)
-            && login_type.map(Self::is_default_login_type).unwrap_or(true)
+            && login_type.is_none_or(Self::is_default_login_type)
         {
             return key.strip_prefix(self.token_colon.as_ref());
         }
@@ -855,6 +934,7 @@ impl SaKeys {
 
     /// Extracts the id segment from a scanned key of a given category (A3-12)
     /// 从扫描到的指定分类键中提取 id 段（A3-12）
+    #[must_use]
     pub fn parse_id_from_key<'k>(
         &self,
         key: &'k str,

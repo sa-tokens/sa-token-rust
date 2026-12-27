@@ -1,25 +1,34 @@
-// Author: 金书记
-//
-//! Tide extractors using common rejection helpers.
+//! 提取器。需要外层中间件已建立上下文 | Extractors; an outer middleware must provide the context
 
-use sa_token_core::token::TokenValue;
-use sa_token_plugin_common::{SaLoginId, rejection};
-use tide_017::{Request, Response, StatusCode};
+use std::sync::Arc;
 
-/// Authentication error (401).
+use sa_token_core::{SaTokenContext, SaTokenError, TokenInfo, TokenValue};
+use sa_token_plugin_common::known_login;
+use tide::{Request, Response};
+
+use crate::middleware::sa_token_error_response;
+
+/// 提取失败 | An extraction failure
 #[derive(Debug)]
-pub struct AuthError;
+pub struct AuthError(SaTokenError);
 
 impl AuthError {
-    pub fn new() -> Self {
-        Self
+    /// “未登录”错误 | The "not logged in" error
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(SaTokenError::NotLogin)
     }
 
+    /// 具体原因 | The reason
+    #[must_use]
+    pub const fn reason(&self) -> &SaTokenError {
+        &self.0
+    }
+
+    /// 对应的响应 | The matching response
+    #[must_use]
     pub fn to_response(&self) -> Response {
-        let mut res = Response::new(StatusCode::Unauthorized);
-        res.set_body(rejection::unauthorized_json().to_string());
-        res.set_content_type("application/json");
-        res
+        sa_token_error_response(&self.0)
     }
 }
 
@@ -29,51 +38,72 @@ impl Default for AuthError {
     }
 }
 
-/// Token extractor (required).
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for AuthError {}
+
+fn login<State: Clone + Send + Sync + 'static>(
+    req: &Request<State>,
+) -> Result<(TokenValue, Arc<TokenInfo>), AuthError> {
+    known_login(req.ext::<SaTokenContext>().cloned()).map_err(AuthError)
+}
+
+/// 当前有效的 token | The valid token of the request
+#[derive(Debug, Clone)]
 pub struct SaTokenExtractor(pub TokenValue);
 
 impl SaTokenExtractor {
-    pub fn token(&self) -> &TokenValue {
+    /// 当前 token | The current token
+    #[must_use]
+    pub const fn token(&self) -> &TokenValue {
         &self.0
     }
 
+    /// 从请求读取；未登录时返回错误 | Read from a request; an error when not logged in
     pub fn from_request<State: Clone + Send + Sync + 'static>(
         req: &Request<State>,
     ) -> Result<Self, AuthError> {
-        req.ext::<TokenValue>()
-            .cloned()
-            .map(SaTokenExtractor)
-            .ok_or_else(AuthError::new)
+        login(req).map(|(token, _)| Self(token))
     }
 }
 
-/// Optional token extractor — never rejects.
+/// 当前有效的 token；未登录时为 `None` | The valid token; `None` when not logged in
+#[derive(Debug, Clone)]
 pub struct OptionalSaTokenExtractor(pub Option<TokenValue>);
 
 impl OptionalSaTokenExtractor {
-    pub fn token(&self) -> Option<&TokenValue> {
+    /// 当前 token | The current token
+    #[must_use]
+    pub const fn token(&self) -> Option<&TokenValue> {
         self.0.as_ref()
     }
 
+    /// 从请求读取 | Read from a request
+    #[must_use]
     pub fn from_request<State: Clone + Send + Sync + 'static>(req: &Request<State>) -> Self {
-        let token = req.ext::<TokenValue>().cloned();
-        OptionalSaTokenExtractor(token)
+        Self(login(req).ok().map(|(token, _)| token))
     }
 }
 
-/// LoginId extractor (required).
+/// 当前账号 ID | Id of the current account
+#[derive(Debug, Clone)]
 pub struct LoginIdExtractor(pub String);
 
 impl LoginIdExtractor {
+    /// 当前账号 ID | Id of the current account
+    #[must_use]
     pub fn login_id(&self) -> &str {
         &self.0
     }
 
+    /// 从请求读取；未登录时返回错误 | Read from a request; an error when not logged in
     pub fn from_request<State: Clone + Send + Sync + 'static>(
         req: &Request<State>,
     ) -> Result<Self, AuthError> {
-        req.ext::<SaLoginId>()
-            .map(|id| LoginIdExtractor(id.0.clone()))
-            .ok_or_else(AuthError::new)
+        login(req).map(|(_, info)| Self(info.login_id.to_string()))
     }
 }

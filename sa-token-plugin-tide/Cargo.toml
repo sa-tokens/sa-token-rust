@@ -6,47 +6,36 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Tide framework integration for sa-token-rust - All-in-one package"
 
 [dependencies]
-# 核心依赖（重新导出给用户）
-sa-token-plugin-common = { workspace = true }
 sa-token-core = { workspace = true }
 sa-token-adapter = { workspace = true }
-sa-token-macro = { workspace = true }
+sa-token-plugin-common = { workspace = true }
 
-# 存储实现（可选，通过 feature 控制）
-sa-token-storage-memory = { workspace = true, optional = true }
-sa-token-storage-redis = { workspace = true, optional = true }
-sa-token-storage-database = { workspace = true, optional = true }
-
-# Tide 框架依赖
+tide = { version = "0.17.0-beta.1", optional = true }
 async-trait = { workspace = true }
+
 serde = { workspace = true }
 serde_json = { workspace = true }
-http = { workspace = true }
-tide-017 = { package = "tide", version = "0.17.0-beta.1", optional = true }
-tracing = { workspace = true }
-urlencoding = { workspace = true }
-async-std = "1.13.2"
+
+[dev-dependencies]
+sa-token-storage-memory = { workspace = true }
+tokio = { workspace = true }
 
 [features]
 default = ["tide-017", "memory"]
-tide-017 = ["dep:tide-017"]
-# 存储后端选择
-memory = ["dep:sa-token-storage-memory"]
-redis = ["dep:sa-token-storage-redis"]
-database = ["dep:sa-token-storage-database"]
-# 包含所有存储后端
+tide-017 = ["dep:tide"]
+memory = ["sa-token-plugin-common/memory"]
+redis = ["sa-token-plugin-common/redis"]
+database = ["sa-token-plugin-common/database"]
 full = ["memory", "redis", "database"]
 
-
 [package.metadata.docs.rs]
-features = ["memory", "redis", "database"]
+all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]

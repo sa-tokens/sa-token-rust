@@ -29,7 +29,7 @@ StpUtil::builder("user_1").nonce(nonce).login(None::<String>).await?;
 
 ## Refresh token
 
-When enabled, the login pipeline can issue a refresh token. On refresh, sa-token **atomically updates** the token body, reverse mapping, `login:token`, and multi-device index, then deletes the old access token.
+When enabled, the login pipeline can issue a refresh token. Refreshing issues a new access token and the old one stops working at once. Logout, kick-out and bans revoke the refresh token too.
 
 ```rust
 SaTokenConfig::builder()
@@ -39,14 +39,11 @@ SaTokenConfig::builder()
 ```
 
 ```rust
-use sa_token_core::RefreshTokenManager;
-
-let refresh = RefreshTokenManager::from_dao(manager.dao().clone());
-// or from_storage(storage, config); refresh string usually comes from login
-let (new_access, login_id) = refresh.refresh_access_token(&refresh_token).await?;
+let issued = manager.refresh(&refresh_token).await?;
+let new_access = &issued.token_info.token;
 ```
 
-Also: `revoke_all_for_user(login_type, login_id)`.
+The refresh token itself is kept by default. With `.rotate_refresh_token(true)` every refresh replaces it, and reusing the old one is refused. `RefreshTokenManager::new(&manager)` is still there for management such as `revoke_all_for_user`.
 
 ## Safe (secondary auth)
 
@@ -63,12 +60,16 @@ Macro: `#[sa_check_safe("transfer")]`.
 
 ```rust
 StpUtil::disable("user_1", 86400).await?;           // default service; current login_type
-StpUtil::disable_with_type("admin", "user_1", 86400).await?;
+StpUtil::stp_logic("admin")?.disable("user_1", 86400).await?;
 StpUtil::disable_level("user_1", "comment", 2, 3600).await?;
 let level = StpUtil::get_disable_level("user_1", "comment").await?;
 StpUtil::check_disable("user_1").await?;
 StpUtil::untie_disable("user_1", "comment").await?;
 ```
+
+Banning the default `login` service **immediately revokes every login of the account**, refresh tokens included; the user has to log in again after the ban is lifted. Banning any other service, such as `comment` above, restricts only that service. If the call returns an error, retry it: retries are idempotent.
+
+When bans come from your own system through `StpInterface::is_disabled`, the framework cannot tell when one starts, so also call `StpUtil::disable` or `StpUtil::kick_out`.
 
 Macro: `#[sa_check_disable]` (optional service / level — see macro docs).
 
@@ -114,9 +115,8 @@ Or `TempTokenManager::new(dao)` with an explicit namespace.
 ## HTTP Basic
 
 ```rust
-use sa_token_core::http_basic;
-
-http_basic::check("sa-token", "admin:secret")?; // Authorization: Basic ...
+// Checks the current request; an empty second argument uses the `http_basic` setting
+StpUtil::check_http_basic("sa-token", "admin:secret")?;
 ```
 
 Macros:

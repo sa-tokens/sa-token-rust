@@ -43,7 +43,7 @@ fn ctx_survives_yield_and_thread_hop() {
     });
 }
 
-/// B. 不在 scope 内：try_current 应为 None
+/// B. 不在 scope 内：`try_current` 应为 None
 #[test]
 fn ctx_is_none_outside_scope() {
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -56,15 +56,13 @@ fn ctx_is_none_outside_scope() {
     });
 }
 
-/// C. 老 set_current 同线程同步仍可读（兼容路径）
+/// C. 同步代码用 `sync_scope`，离开闭包即失效
 #[test]
-fn legacy_thread_local_still_works_same_thread() {
-    let ctx = SaTokenContext::builder().login_id("legacy").build();
-    SaTokenContext::set_current(ctx);
-    assert_eq!(
-        SaTokenContext::try_current().unwrap().login_id().as_deref(),
-        Some("legacy")
-    );
-    SaTokenContext::clear();
+fn sync_scope_is_limited_to_the_closure() {
+    let ctx = SaTokenContext::builder().login_id("u-1").build();
+    let seen = SaTokenContext::sync_scope(ctx, || {
+        SaTokenContext::try_current().and_then(|c| c.login_id())
+    });
+    assert_eq!(seen.as_deref(), Some("u-1"));
     assert!(SaTokenContext::try_current().is_none());
 }

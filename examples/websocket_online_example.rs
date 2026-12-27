@@ -2,27 +2,15 @@
 //!
 //! 演示 WebSocket 认证和在线用户追踪功能
 //!
-//! ## 导入方式
-//!
-//! ### 方式1: 独立使用核心库（本示例）
-//! ```ignore
-//! use sa_token_core::{WsAuthManager, OnlineManager, OnlineUser, ...};
-//! ```
-//!
-//! ### 方式2: 使用 Web 框架插件（推荐）
-//! ```toml
-//! [dependencies]
-//! sa-token-plugin-axum = "0.1.3"
-//! ```
-//! ```ignore
-//! use sa_token_plugin_axum::*;  // WebSocket 和在线用户功能已重新导出！
+//! 运行 | Run:
+//! ```bash
+//! cargo run --example websocket_online_example --features online
 //! ```
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-use sa_token_core::{
-    InMemoryPusher, OnlineManager, OnlineUser, SaTokenConfig, SaTokenManager, WsAuthManager,
-};
+use sa_token_core::SaTokenConfig;
+use sa_token_online::{InMemoryPusher, MessageType, OnlineManager, WsAuthManager};
 use sa_token_storage_memory::MemoryStorage;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -35,17 +23,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("========================================\n");
 
-    let config = SaTokenConfig::default();
     let storage = Arc::new(MemoryStorage::new());
 
     let online_manager = Arc::new(OnlineManager::new());
     let pusher = Arc::new(InMemoryPusher::new());
     online_manager.register_pusher(pusher.clone()).await;
 
-    let manager_with_online =
-        SaTokenManager::new(storage, config).with_online_manager(online_manager.clone());
+    // 登录时标记在线，登出或踢下线时清除 | Mark logins online and clear them on revocation
+    let manager_with_online = SaTokenConfig::builder()
+        .storage(storage)
+        .hook(online_manager.clone())
+        .build_local();
 
-    let ws_manager = WsAuthManager::new(Arc::new(manager_with_online.clone()));
+    let ws_manager = WsAuthManager::new(manager_with_online.clone());
 
     println!("1. User Login and WebSocket Authentication");
     let token1 = manager_with_online.login("user1").await?;
@@ -61,18 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("   WebSocket authenticated: {}", ws_auth.login_id);
     println!("   Session ID: {}\n", ws_auth.session_id);
 
-    println!("2. Mark User as Online");
-    let online_user = OnlineUser {
-        login_type: "login".to_string(),
-        login_id: ws_auth.login_id.clone(),
-        token: ws_auth.token.clone(),
-        device: "web".to_string(),
-        connect_time: ws_auth.connect_time,
-        last_activity: ws_auth.connect_time,
-        metadata: HashMap::new(),
-    };
-    online_manager.mark_online(online_user).await?;
-    println!("   User1 marked as online");
+    println!("2. Logins Are Marked Online Automatically");
     println!(
         "   Online count: {}\n",
         online_manager.get_online_count().await?
@@ -80,26 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("3. Login Multiple Users");
     for i in 2..=5 {
-        let token = manager_with_online.login(format!("user{}", i)).await?;
-        let mut headers = HashMap::new();
-        headers.insert(
-            "Authorization".to_string(),
-            format!("Bearer {}", token.as_str()),
-        );
-
-        let ws_auth = ws_manager.authenticate(&headers, &HashMap::new()).await?;
-
-        let online_user = OnlineUser {
-            login_type: "login".to_string(),
-            login_id: ws_auth.login_id.clone(),
-            token: ws_auth.token.clone(),
-            device: "mobile".to_string(),
-            connect_time: ws_auth.connect_time,
-            last_activity: ws_auth.connect_time,
-            metadata: HashMap::new(),
-        };
-        online_manager.mark_online(online_user).await?;
-        println!("   User{} online", i);
+        manager_with_online.login(format!("user{i}")).await?;
+        println!("   User{i} online");
     }
     println!(
         "   Total online: {}\n",
@@ -108,7 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("4. Get Online Users");
     let online_users = online_manager.get_online_users().await?;
-    println!("   Online users: {:?}\n", online_users);
+    println!("   Online users: {online_users:?}\n");
 
     println!("5. Push Message to Single User");
     online_manager
@@ -125,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .broadcast("System announcement!".to_string())
         .await?;
     for i in 1..=5 {
-        let messages = pusher.get_messages(&format!("user{}", i)).await;
+        let messages = pusher.get_messages(&format!("user{i}")).await;
         println!("   User{} total messages: {}", i, messages.len());
     }
     println!();
@@ -135,12 +96,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("   User3 kicked out");
 
     let is_online = online_manager.is_online("user3").await?;
-    println!("   User3 online status: {}", is_online);
+    println!("   User3 online status: {is_online}");
 
     let kick_messages = pusher.get_messages("user3").await;
     let kick_msg = kick_messages
         .iter()
-        .find(|m| matches!(m.message_type, sa_token_core::MessageType::KickOut));
+        .find(|m| matches!(m.message_type, MessageType::KickOut));
     if let Some(msg) = kick_msg {
         println!("   Kick notification: {}\n", msg.content);
     }

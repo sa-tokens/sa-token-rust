@@ -46,10 +46,10 @@ Public routes must use `PathAuthConfig::exclude`. `#[sa_ignore]` skips macro che
 
 ## Actix-web: Middleware
 
-The facade defaults to **`v4`**. Feature **`v5` is a placeholder only**; enabling it alone triggers `compile_error!`. Use `v4` in production.
+The default feature is `actix-4`, for Actix-web 4.
 
 ```toml
-sa-token-plugin-actix-web = "0.2.0" # default features include v4
+sa-token-plugin-actix-web = "0.2.1" # enables actix-4 and memory by default
 ```
 
 ```rust
@@ -76,11 +76,37 @@ HttpServer::new(move || {
 | Poem | `sa-token-plugin-poem` | `SaTokenLayer::with_path_auth` |
 | Warp | `sa-token-plugin-warp` | All-in-one |
 | Tide | `sa-token-plugin-tide` | All-in-one |
-| Rocket | `sa-token-plugin-rocket` | Facade; pick major via feature |
-| Salvo | `sa-token-plugin-salvo` | Facade |
-| Gotham | `sa-token-plugin-gotham` | Facade |
-| Ntex | `sa-token-plugin-ntex` | Facade |
+| Rocket | `sa-token-plugin-rocket` | Handlers need wrapping, see below |
+| Salvo | `sa-token-plugin-salvo` | Handler |
+| Gotham | `sa-token-plugin-gotham` | Middleware |
+| Ntex | `sa-token-plugin-ntex` | Middleware |
 | Tonic | `sa-token-plugin-tonic` | gRPC Layer + PathAuth |
+
+## Rocket and Warp: context for handlers
+
+Middleware in these frameworks cannot wrap a handler. To use `StpUtil::*_current` or the `#[sa_check_*]` macros inside a handler, establish the request context explicitly; otherwise they always report "not logged in".
+
+```rust
+// Rocket: wrap the routes
+use sa_token_plugin_rocket::{SaTokenLayer, SaTokenRoutes};
+
+rocket::build()
+    .attach(SaTokenLayer::new(state.clone()))
+    .mount("/", routes![me, admin].with_sa_token(&state));
+
+// Warp: use TokenData::scope inside and_then
+use sa_token_plugin_warp::{TokenData, sa_token_filter};
+
+let me = warp::path!("me")
+    .and(sa_token_filter(state.clone(), None))
+    .and_then(|auth: TokenData| async move { auth.scope(me_handler()).await });
+```
+
+Without wrapping, use the `LoginIdGuard` / `SaCtx` guards in Rocket, or read `TokenData` directly in Warp.
+
+## Rejection statuses
+
+The same in every plugin: 401 not logged in, 403 missing permission or role, 428 safe-auth required, 503 storage failure (the matching status codes in gRPC). The old `sa-token-plugin-*-vN` crates only forward and are deprecated.
 
 ## Token reading (token_io)
 

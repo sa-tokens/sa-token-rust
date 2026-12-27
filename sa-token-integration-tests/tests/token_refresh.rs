@@ -1,4 +1,4 @@
-//! Refresh Token：走 enable_refresh_token 真实 login → refresh 链路。
+//! Refresh Token：走 `enable_refresh_token` 真实 login → refresh 链路。
 
 mod common;
 

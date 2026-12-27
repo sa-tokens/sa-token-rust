@@ -2,7 +2,7 @@
 
 [English](/guide/stp-util.md) | 中文
 
-`StpUtil` 是进程内全局 `SaTokenManager` 的静态门面。Web 插件的 `SaTokenState` / `SaTokenConfig::try_build` 会在启动时调用 `try_init_manager`；业务代码优先用 `try_*` API，避免未初始化时 panic。
+`StpUtil` 是静态门面：在请求中使用该请求所属的 `SaTokenManager`，其他地方使用全局实例。Web 插件的 `SaTokenState` / `SaTokenConfig::try_build` 会在启动时调用 `try_init_manager`；业务代码优先用 `try_*` API，避免未初始化时 panic。
 
 ## 何时使用
 
@@ -61,12 +61,12 @@ let token = StpUtil::login("10001").await?;
 let token = StpUtil::login_with_extra("10001", json!({"ip": "10.0.0.1"})).await?;
 
 // 显式指定非默认账号体系
-let token = StpUtil::login_with_type("10001", "admin").await?;
+let token = StpUtil::stp_logic("admin")?.login("10001").await?;
 ```
 
-**注意：** `login` / `login_with_extra` 固定登录到 **default** 账号体系，**不会**走 `resolve_login_type`。非 default 请用 `login_with_type`、`TokenBuilder`，或绑定 [`SaLogic`](./multi-account.md)。
+**注意：** `login` / `login_with_extra` 固定登录到 **default** 账号体系，**不会**走 `resolve_login_type`。非 default 请用 `StpUtil::stp_logic(login_type)?`（[`SaLogic`](./multi-account.md)）或 `TokenBuilder`。
 
-其余多数短方法（`kick_out`、`get_session`、`disable`、`has_permission` 等）在有请求上下文时优先用当前 `login_type`，否则回落 `default`。显式 `*_with_type` 不会猜测。
+其余多数短方法（`kick_out`、`get_session`、`disable`、`has_permission` 等）在有请求上下文时优先用当前 `login_type`，否则回落 `default`。`*_with_type` 系列自 0.3 弃用，改用 `StpUtil::stp_logic(login_type)?` 上的同名方法。
 
 ## TokenBuilder
 
@@ -99,7 +99,7 @@ StpUtil::logout_current().await?;
 StpUtil::logout_by_login_id("10001").await?; // 当前 login_type，否则 default
 
 StpUtil::kick_out("10001").await?;
-StpUtil::kick_out_with_type("admin", "10001").await?;
+StpUtil::stp_logic("admin")?.kick_out("10001").await?;
 StpUtil::kick_out_by_token(&token).await?;   // 按单个 token 踢下线
 ```
 
@@ -128,7 +128,7 @@ StpUtil::disable("10001", 86400).await?;
 StpUtil::disable_level("10001", "comment", 2, 3600).await?;
 
 // 显式账号体系
-StpUtil::disable_with_type("admin", "10001", 86400).await?;
+StpUtil::stp_logic("admin")?.disable("10001", 86400).await?;
 
 let level = StpUtil::get_disable_level("10001", "comment").await?;
 StpUtil::check_disable("10001").await?;
@@ -153,7 +153,7 @@ if StpUtil::is_login_current() { /* ... */ }
 StpUtil::check_login_current_async().await?;
 ```
 
-`#[sa_check_login]` 展开为异步存储校验（`check_login_current_async`）；使用该宏的 handler 必须是 `async`。
+`#[sa_check_login]` 展开为 `check_login_current_async`，复用中间件的校验结果，不再读存储；使用该宏的 handler 必须是 `async`。
 
 ## 登录状态
 

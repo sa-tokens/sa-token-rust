@@ -1,11 +1,13 @@
-//! OAuth2 授权码 / PKCE / 密码拒绝 / refresh 旧 access 失效。
+//! `OAuth2` 授权码 / PKCE / 密码拒绝 / refresh 旧 access 失效。
 
 mod common;
 
 use async_trait::async_trait;
 use common::setup;
-use sa_token_core::oauth2::{CodeChallengeMethod, OAuth2Client, OAuth2Manager, PkceChallenge};
-use sa_token_core::{PasswordVerifier, SaTokenError};
+use sa_token_core::SaTokenError;
+use sa_token_oauth2::{
+    CodeChallengeMethod, OAuth2Client, OAuth2Manager, PasswordVerifier, PkceChallenge,
+};
 use std::sync::Arc;
 
 struct RejectPassword;
@@ -79,7 +81,7 @@ async fn test_authorization_code_exchange_and_second_use_fails() {
         )
         .await
         .expect("exchange");
-    assert!(!token.access_token.is_empty());
+    assert_ne!(token.access_token, "");
     let again = mgr
         .exchange_code_for_token(
             &code.code,
@@ -154,7 +156,7 @@ async fn test_pkce_s256_success_and_bad_verifier() {
         )
         .await
         .expect("pkce ok");
-    assert!(!ok.access_token.is_empty());
+    assert_ne!(ok.access_token, "");
 }
 
 #[tokio::test]

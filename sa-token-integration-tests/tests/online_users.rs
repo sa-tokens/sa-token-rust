@@ -1,12 +1,15 @@
 //! P3: Online user management integration tests.
 //!
-//! Tests OnlineManager: mark_online/offline, is_online, online count,
-//! push messages, and kick_out_notify.
+//! Tests `OnlineManager`: `mark_online/offline`, `is_online`, online count,
+//! push messages, and `kick_out_notify`.
 
 mod common;
 
 use chrono::Utc;
-use sa_token_core::{InMemoryPusher, MessageType, OnlineManager, OnlineUser, PushMessage};
+use sa_token_online::{
+    DistributedOnlineStore, InMemoryPusher, MessageType, OnlineManager, OnlineStore, OnlineUser,
+    PushMessage,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -194,4 +197,25 @@ async fn test_clear_messages() {
     assert_eq!(pusher.get_messages("user_c").await.len(), 2);
     pusher.clear_messages("user_c").await;
     assert_eq!(pusher.get_messages("user_c").await.len(), 0);
+}
+
+/// 索引列表只能逐个移除成员来清空；残留会让 Redis 中的键越积越多。
+/// The index is a list, emptied only by removing its members; leftovers pile up in Redis.
+#[tokio::test]
+async fn marking_an_account_offline_empties_its_index() {
+    let mgr = common::setup::fresh_manager();
+    let store = DistributedOnlineStore::new(mgr.dao().clone(), None);
+    for token in ["t1", "t2"] {
+        store
+            .mark_online(test_user("u1", token, "web"))
+            .await
+            .unwrap();
+    }
+    let index = mgr.keys().online_index("u1");
+    assert_eq!(mgr.dao().list_len(&index).await.unwrap(), 2);
+
+    store.mark_offline_all("default", "u1").await.unwrap();
+
+    assert_eq!(mgr.dao().list_len(&index).await.unwrap(), 0);
+    assert_eq!(store.get_online_count().await.unwrap(), 0);
 }

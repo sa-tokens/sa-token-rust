@@ -2,7 +2,7 @@
 
 [English](/guide/storage.md) | 中文
 
-Token、Session、权限缓存等都落在 `SaStorage` 上。0.2 官方提供 Memory / Redis / Database（PostgreSQL）三种实现；业务层应通过 `SaTokenDao` 访问，而不是在服务里直接握底层存储。
+Token、Session、权限缓存等都落在 `SaStorage` 上。官方维护 Memory 和 Redis 两种实现，其他数据库可以自行接入（见文末）；业务层应通过 `SaTokenDao` 访问，而不是在服务里直接握底层存储。
 
 ## 插件 Feature
 
@@ -12,13 +12,13 @@ Token、Session、权限缓存等都落在 `SaStorage` 上。0.2 官方提供 Me
 |---------|-------|------|
 | `memory`（默认） | `sa-token-storage-memory` | 进程内存储 |
 | `redis` | `sa-token-storage-redis` | Redis |
-| `database` | `sa-token-storage-database` | 关系库 KV（默认 `postgres`） |
+| `database` | `sa-token-storage-database` | 实验性，不能用来登录 |
 | `full` | 上述全部 | 一并启用 |
 
 ```toml
 sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
 # 或单独依赖
-# sa-token-storage-redis = "0.2.0"
+# sa-token-storage-redis = "0.2.1"
 ```
 
 ## 注入 Builder
@@ -85,7 +85,7 @@ let debug = SharedSerializer::Json(JsonSerializer::with_config(JsonSerializerCon
 
 ```toml
 # 根 meta-crate
-sa-token = { version = "0.2.1", features = ["fory"] }
+sa-token-rust = { version = "0.2.1", features = ["fory"] }
 
 # 或直接依赖 core / adapter
 sa-token-core = { version = "0.2.1", features = ["fory"] }
@@ -178,18 +178,22 @@ let state = SaTokenState::builder()
 
 也可用 `RedisStorage::builder().host(...).port(...).pool_size(10).key_prefix(...).build().await?`。
 
-`pool_size` 会创建对应数量的独立 `ConnectionManager` 并轮询执行命令（最多 3 次尝试、间隔 10ms）。`RedisStorage::new` 默认 `pool_size = 10`；需要显式大小时用 `new_with_pool(url, prefix, n)`。`pool_len()` 可查看当前池内连接数。
+`pool_size` 会创建对应数量的独立 `ConnectionManager` 并轮询执行命令（连接失败时只重试可以安全重复的操作）。`RedisStorage::new` 默认 `pool_size = 10`；需要显式大小时用 `new_with_pool(url, prefix, n)`。`pool_len()` 可查看当前池内连接数。
 
 URL 示例：`redis://localhost:6379/0`、`redis://:mypass@localhost:6379/0`。
 
 ---
 
-## DatabaseStorage
+## DatabaseStorage（实验性）
+
+::: warning
+该后端只有基本读写，**不能用来登录**，也不会再扩展。生产请用 Redis；需要其他数据库时见下文"接入其他数据库"。
+:::
 
 基于 sqlx 的 PostgreSQL KV 存储。crate 默认 feature 为 `postgres`：
 
 ```toml
-sa-token-storage-database = "0.2.0"
+sa-token-storage-database = "0.2.1"
 # 等价于 features = ["postgres"]
 ```
 
@@ -205,7 +209,7 @@ let state = SaTokenState::builder()
     .build();
 ```
 
-`new` 会建连并执行内嵌 DDL（幂等）。当前实现支持基本 KV（`get` / `set` / `delete` 等）；`get_del`、CAS、`list_*`、`scan` 等会返回 `StorageError::Unsupported`。需要完整原子/列表能力时用 Memory 或 Redis。
+`new` 会建连并执行内嵌 DDL（幂等）。当前实现支持基本 KV（`get` / `set` / `delete` 等）；`take`、`swap`、`list_*`、`scan` 会返回 `StorageError::Unsupported`，`try_build()` 也会拒绝它。需要完整原子/列表能力时用 Memory 或 Redis。
 
 ---
 
@@ -214,10 +218,54 @@ let state = SaTokenState::builder()
 | 能力 | Memory | Redis | Database |
 |------|--------|-------|----------|
 | KV get/set/delete | 是 | 是 | 是 |
-| `get_del` / CAS / `set_if_absent` | 是 | 是 | 不支持 |
+| `take` / `swap` | 是 | 是 | 不支持 |
 | `list_*` / `scan` | 是 | 是 | 不支持 |
 
-自定义后端：在 `sa-token-adapter` 中实现 `SaStorage`，同样以 `Arc` 注入 Builder。
+## 接入其他数据库
+
+官方只维护 Memory 和 Redis。其他数据库请在自己的项目里实现 `sa_token_adapter::SaStorage`，再以 `Arc` 注入 Builder。必需的方法有 7 个：
+
+```rust
+#[async_trait]
+impl SaStorage for MyStorage {
+    async fn get(&self, key: &str) -> StorageResult<Option<String>>;
+    async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()>;
+    async fn delete(&self, key: &str) -> StorageResult<bool>;
+    async fn take(&self, key: &str) -> StorageResult<Option<String>>;
+    async fn swap(&self, key: &str, expected: Option<&str>, new: Option<&str>, expiry: Expiry)
+        -> StorageResult<bool>;
+    async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool>;
+    async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>>;
+
+}
+```
+
+要点：
+
+- **`swap` 和 `take` 必须是原子的**，登录、踢下线和防重放都依赖它们。`swap` 的参数中 `None` 表示“不存在”，因此一个方法涵盖了“不存在才写入”“比较并替换”“比较并删除”。用一条带条件的语句实现，按影响行数判断是否成功，不要先读再写。
+- **不要在后端内部重试 `swap` 和 `take`**。响应丢失时直接返回错误，框架会重新读取后判断是否已生效。
+- **过期判断写在语句条件里**，已过期的行按不存在处理，`expire` 也不能让它复活。
+- `Expiry::Keep` 保留现有过期时间，`Never` 为永久，`In(时长)` 精确到毫秒。
+- **区分“键不存在”与空字符串**，键和值按字节比较（MySQL 默认的排序规则不区分大小写）。
+- 数据库没有 TTL 时，需要定期删除过期行。
+- 这 7 个方法就足以支持登录、刷新、踢下线和封禁。列表和扫描可选：实现后用 `capabilities()` 声明，只有跨实例的在线列表需要 `Capabilities::LIST`。
+
+[`examples/sqlite-storage`](https://github.com/sa-tokens/sa-token-rust/tree/main/examples/sqlite-storage) 是一个完整的 SQL 示例，可以照着改成其他数据库。
+
+用官方的一致性测试验证，全部通过即可使用：
+
+```toml
+[dev-dependencies]
+sa-token-storage-testkit = "0.2.1"
+```
+
+```rust
+// tests/conformance.rs
+sa_token_storage_testkit::storage_conformance_tests!(
+    || async { MyStorage::connect(&std::env::var("MY_DB_URL").unwrap()).await.unwrap() },
+    #[ignore = "requires MY_DB_URL"]
+);
+```
 
 ## 相关文档
 

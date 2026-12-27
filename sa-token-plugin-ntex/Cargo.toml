@@ -6,25 +6,37 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Ntex framework integration for sa-token-rust (facade over versioned bindings)"
 
 [dependencies]
-sa-token-plugin-ntex-v212 = { version = "0.2.1", path = "../sa-token-plugin-ntex-v212", optional = true }
+sa-token-core = { workspace = true }
+sa-token-adapter = { workspace = true }
+sa-token-plugin-common = { workspace = true }
+
+ntex = { version = "2.18.0", optional = true }
+
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+sa-token-storage-memory = { workspace = true }
+tokio = { workspace = true }
 
 [features]
-default = ["v212", "memory"]
-v212 = ["dep:sa-token-plugin-ntex-v212"]
-memory = ["sa-token-plugin-ntex-v212?/memory"]
-redis = ["sa-token-plugin-ntex-v212?/redis"]
-database = ["sa-token-plugin-ntex-v212?/database"]
+default = ["ntex-2", "memory"]
+ntex-2 = ["dep:ntex"]
+# 旧特性名 | Former feature name
+v212 = ["ntex-2"]
+memory = ["sa-token-plugin-common/memory"]
+redis = ["sa-token-plugin-common/redis"]
+database = ["sa-token-plugin-common/database"]
 full = ["memory", "redis", "database"]
 
 [package.metadata.docs.rs]
-features = ["v4", "v5", "memory", "redis", "database"]
+all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lints]

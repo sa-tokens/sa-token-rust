@@ -4,11 +4,11 @@
 //!
 //! ## Mode notes | 模式说明
 //!
-//! 当前 Rust 实现为 **Simple 风格**：`token` 本身是 JWT，但 Session / 权限等仍走 [`SaStorage`]。
+//! 当前 Rust 实现为 **Simple 风格**：`token` 本身是 JWT，但 Session / 权限等仍走 `SaStorage`。
 //! Stateless（无状态 Session）与 Mixin（混合映射）模式尚未全量移植；logout 仍会清理 storage 中的 token 映射。
 //!
-//! JWT 生成失败时见 [`SaTokenConfig::jwt_fallback_on_error`]：默认 `false`（失败返回 `ConfigError`）；为 `true` 时回退 UUID 并 `tracing::warn`。
-//! On JWT generation failure see [`SaTokenConfig::jwt_fallback_on_error`]: default `false` (returns `ConfigError`); when `true`, falls back to UUID with `tracing::warn`.
+//! JWT 生成失败时见 [`JwtConfig::fallback_on_error`](crate::config::JwtConfig::fallback_on_error)：默认 `false`（失败返回 `ConfigError`）；为 `true` 时回退 UUID 并 `tracing::warn`。
+//! On JWT generation failure see [`JwtConfig::fallback_on_error`](crate::config::JwtConfig::fallback_on_error): default `false` (returns `ConfigError`); when `true`, falls back to UUID with `tracing::warn`.
 //!
 //! Provides complete JWT functionality including generation, validation, and parsing.
 //! 提供完整的 JWT 功能，包括生成、验证和解析。
@@ -49,6 +49,7 @@ use crate::error::{SaTokenError, SaTokenResult};
 
 /// JWT Algorithm | JWT 算法
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[non_exhaustive]
 pub enum JwtAlgorithm {
     /// HMAC using SHA-256 | 使用 SHA-256 的 HMAC
     #[default]
@@ -72,14 +73,14 @@ pub enum JwtAlgorithm {
 impl From<JwtAlgorithm> for Algorithm {
     fn from(alg: JwtAlgorithm) -> Self {
         match alg {
-            JwtAlgorithm::HS256 => Algorithm::HS256,
-            JwtAlgorithm::HS384 => Algorithm::HS384,
-            JwtAlgorithm::HS512 => Algorithm::HS512,
-            JwtAlgorithm::RS256 => Algorithm::RS256,
-            JwtAlgorithm::RS384 => Algorithm::RS384,
-            JwtAlgorithm::RS512 => Algorithm::RS512,
-            JwtAlgorithm::ES256 => Algorithm::ES256,
-            JwtAlgorithm::ES384 => Algorithm::ES384,
+            JwtAlgorithm::HS256 => Self::HS256,
+            JwtAlgorithm::HS384 => Self::HS384,
+            JwtAlgorithm::HS512 => Self::HS512,
+            JwtAlgorithm::RS256 => Self::RS256,
+            JwtAlgorithm::RS384 => Self::RS384,
+            JwtAlgorithm::RS512 => Self::RS512,
+            JwtAlgorithm::ES256 => Self::ES256,
+            JwtAlgorithm::ES384 => Self::ES384,
         }
     }
 }
@@ -209,6 +210,7 @@ impl JwtClaims {
     }
 
     /// Get custom claim | 获取自定义声明
+    #[must_use]
     pub fn get_claim(&self, key: &str) -> Option<&Value> {
         self.extra.get(key)
     }
@@ -220,11 +222,13 @@ impl JwtClaims {
     }
 
     /// Get all custom claims | 获取所有自定义声明
+    #[must_use]
     pub fn get_claims(&self) -> &HashMap<String, Value> {
         &self.extra
     }
 
     /// Check if token is expired | 检查 token 是否过期
+    #[must_use]
     pub fn is_expired(&self) -> bool {
         if let Some(exp) = self.exp {
             let now = Utc::now().timestamp();
@@ -235,6 +239,7 @@ impl JwtClaims {
     }
 
     /// Get remaining time in seconds | 获取剩余时间（秒）
+    #[must_use]
     pub fn remaining_time(&self) -> Option<i64> {
         self.exp.map(|exp| {
             let now = Utc::now().timestamp();
@@ -294,12 +299,14 @@ impl JwtManager {
     }
 
     /// Set issuer | 设置签发者
+    #[must_use]
     pub fn set_issuer(mut self, issuer: impl Into<String>) -> Self {
         self.issuer = Some(issuer.into());
         self
     }
 
     /// Set audience | 设置受众
+    #[must_use]
     pub fn set_audience(mut self, audience: impl Into<String>) -> Self {
         self.audience = Some(audience.into());
         self
@@ -320,17 +327,17 @@ impl JwtManager {
         // Set issuer and audience if configured
         // 如果配置了签发者和受众，则设置
         if self.issuer.is_some() && final_claims.iss.is_none() {
-            final_claims.iss = self.issuer.clone();
+            final_claims.iss.clone_from(&self.issuer);
         }
         if self.audience.is_some() && final_claims.aud.is_none() {
-            final_claims.aud = self.audience.clone();
+            final_claims.aud.clone_from(&self.audience);
         }
 
         let header = Header::new(self.algorithm.into());
         let encoding_key = EncodingKey::from_secret(self.secret.as_bytes());
 
         encode(&header, &final_claims, &encoding_key)
-            .map_err(|e| SaTokenError::InvalidToken(format!("Failed to generate JWT: {}", e)))
+            .map_err(|e| SaTokenError::InvalidToken(format!("Failed to generate JWT: {e}")))
     }
 
     /// Validate and parse JWT token | 验证并解析 JWT token
@@ -364,7 +371,7 @@ impl JwtManager {
         let token_data =
             decode::<JwtClaims>(token, &decoding_key, &validation).map_err(|e| match e.kind() {
                 jsonwebtoken::errors::ErrorKind::ExpiredSignature => SaTokenError::TokenExpired,
-                _ => SaTokenError::InvalidToken(format!("JWT validation failed: {}", e)),
+                _ => SaTokenError::InvalidToken(format!("JWT validation failed: {e}")),
             })?;
 
         Ok(token_data.claims)
@@ -378,7 +385,7 @@ impl JwtManager {
         // jsonwebtoken 10.x 起 `Validation::insecure_disable_signature_validation` 已废弃，
         // 官方推荐使用 `jsonwebtoken::dangerous::insecure_decode`，仅做编解码不校验签名/过期。
         let token_data = jsonwebtoken::dangerous::insecure_decode::<JwtClaims>(token)
-            .map_err(|e| SaTokenError::InvalidToken(format!("Failed to decode JWT: {}", e)))?;
+            .map_err(|e| SaTokenError::InvalidToken(format!("Failed to decode JWT: {e}")))?;
 
         Ok(token_data.claims)
     }

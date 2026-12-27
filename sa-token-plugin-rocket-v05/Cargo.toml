@@ -6,36 +6,20 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Rocket 0.5.x bindings for sa-token-rust"
+description = "Deprecated: use sa-token-plugin-rocket"
 
 [dependencies]
-sa-token-plugin-common = { workspace = true }
-sa-token-core = { workspace = true }
-sa-token-adapter = { workspace = true }
-sa-token-macro = { workspace = true }
-
-sa-token-storage-memory = { workspace = true, optional = true }
-sa-token-storage-redis = { workspace = true, optional = true }
-sa-token-storage-database = { workspace = true, optional = true }
-
-rocket = "0.5.1"
-tokio = { workspace = true }
-async-trait = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
-urlencoding = "2.1.3"
-tracing = { workspace = true }
+sa-token-plugin-rocket = { version = "0.2.1", path = "../sa-token-plugin-rocket", default-features = false, features = ["rocket-05"] }
 
 [features]
 default = ["memory"]
-memory = ["dep:sa-token-storage-memory"]
-redis = ["dep:sa-token-storage-redis"]
-database = ["dep:sa-token-storage-database"]
+memory = ["sa-token-plugin-rocket/memory"]
+redis = ["sa-token-plugin-rocket/redis"]
+database = ["sa-token-plugin-rocket/database"]
 full = ["memory", "redis", "database"]
 
-[package.metadata.docs.rs]
-all-features = true
-rustdoc-args = ["--cfg", "docsrs"]
+[badges]
+maintenance = { status = "deprecated" }
 
 [lints]
 workspace = true

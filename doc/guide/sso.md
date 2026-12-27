@@ -2,12 +2,14 @@
 
 English | [中文](/zh/guide/sso.md)
 
+Single sign-on lives in its own crate, `sa-token-sso` (or the `sso` feature of the root crate, as `sa_token_rust::sso`).
+
 `SsoServer` issues tickets and coordinates logout; `SsoClient` exchanges tickets for a local login; `SsoManager` holds config plus both sides. Tickets and sessions are Dao-backed.
 
 ## Config
 
 ```rust
-use sa_token_core::sso::SsoConfig;
+use sa_token_sso::SsoConfig;
 
 let cfg = SsoConfig::builder()
     .server_url("https://sso.example/sso")
@@ -22,10 +24,10 @@ let cfg = SsoConfig::builder()
 ## Server: SsoServer
 
 ```rust
-use sa_token_core::sso::SsoServer;
+use sa_token_sso::SsoServer;
 use std::sync::Arc;
 
-let server = SsoServer::new(Arc::new(manager)).with_config(&cfg);
+let server = SsoServer::new(manager.clone()).with_config(&cfg);
 
 // After login, issue a ticket
 let ticket = server.create_ticket("user_1".into(), "https://app.example".into()).await?;
@@ -43,16 +45,16 @@ Default SLO notifier is `NoopSloNotifier`. For HTTP callbacks, enable the featur
 ## Client: SsoClient
 
 ```rust
-use sa_token_core::sso::{LocalTicketChecker, SsoClient};
+use sa_token_sso::{LocalTicketChecker, SsoClient};
 use std::sync::Arc;
 
 let client = SsoClient::new(
-    Arc::new(manager.clone()),
+    manager.clone(),
     "https://sso.example/sso".into(),
     "https://app.example".into(),
 )
 .with_ticket_checker(Arc::new(LocalTicketChecker {
-    store: sa_token_core::sso::SsoTicketStore::new(manager.dao().clone(), cfg.ticket_timeout),
+    store: sa_token_sso::SsoTicketStore::new(manager.dao().clone(), cfg.ticket_timeout),
 }));
 
 let login_url = client.get_login_url();
@@ -61,12 +63,12 @@ let local_token = client.login_by_ticket(login_id).await?;
 client.handle_logout("user_1").await?;
 ```
 
-`LocalTicketChecker` fits in-process or direct Server access. Use `sso-http` for remote validation.
+`LocalTicketChecker` fits in-process or direct Server access. Use the `http` feature for remote validation.
 
 ## SsoManager
 
 ```rust
-use sa_token_core::sso::SsoManager;
+use sa_token_sso::SsoManager;
 
 let sso = SsoManager::new(cfg)
     .with_server(Arc::new(server))
@@ -77,12 +79,12 @@ let _ = sso.client();
 sso.is_allowed_origin("https://app.example");
 ```
 
-## Feature: `sso-http`
+## Feature: `http`
 
-Enable on `sa-token-core`:
+Enable it on `sa-token-sso` (`sso-http` on the root crate):
 
 ```toml
-sa-token-core = { version = "0.2.1", features = ["sso-http"] }
+sa-token-sso = { version = "0.2.1", features = ["http"] }
 ```
 
 Provides:

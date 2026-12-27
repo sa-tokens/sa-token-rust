@@ -98,11 +98,9 @@ impl AntPermissionMatcher {
 
         loop {
             match (pat.next(), tgt.next()) {
-                (None, None) => return true,
-                (None, Some(_)) => return false,
-                (Some(WILDCARD_MANY), _) => return true,
-                (Some(_), None) => return false,
-                (Some(WILDCARD_ONE), Some(_)) => continue,
+                (None, None) | (Some(WILDCARD_MANY), _) => return true,
+                (None, Some(_)) | (Some(_), None) => return false,
+                (Some(WILDCARD_ONE), Some(_)) => {}
                 (Some(p), Some(t)) => {
                     if p != t {
                         return false;

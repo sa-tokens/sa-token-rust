@@ -11,7 +11,7 @@ This page is self-contained for the 0.2 APIs — no external long-form docs requ
 - Default is the constant `default` (empty string normalizes to default).
 - Different `login_type` values do not share `login:token`, account session, or grant keys.
 - If the request context sets a current `login_type`, most **non-login** `StpUtil` APIs prefer it; otherwise they fall back to default.
-- `StpUtil::login` / `login_with_extra` always use **default** — they do not follow the request context. Use `login_with_type`, `TokenBuilder`, or `SaLogic` for other types.
+- `StpUtil::login` / `login_with_extra` always use **default** — they do not follow the request context. Use `SaLogic` or `TokenBuilder` for other types.
 
 ## Login with TokenBuilder
 
@@ -50,7 +50,7 @@ let admin = StpUtil::stp_logic("admin")?;
 // Or from a Manager clone
 let manager = StpUtil::try_get_manager()?;
 let admin = manager.stp_logic("admin");
-// SaLogic::new("admin", manager.as_ref().clone()) also works
+// SaLogic::new("admin", manager.clone()) also works
 
 let token = admin.login("42").await?;
 admin.login_with_device("42", Some("pc".into()), None).await?;
@@ -59,7 +59,7 @@ admin.logout(&token).await?;
 admin.kick_out("42").await?;
 ```
 
-`SaLogic` pins every call to a fixed `login_type` so you need not pass `*_with_type` each time.
+`SaLogic` pins every call to a fixed `login_type` and replaces the deprecated `*_with_type` methods.
 
 ## device
 
@@ -70,19 +70,20 @@ admin.kick_out("42").await?;
 ## Grants and kick (typed)
 
 ```rust
-StpUtil::set_permissions_with_type("admin", "42", vec!["user:delete".into()]).await?;
+let admin = StpUtil::stp_logic("admin")?;
+admin.set_permissions("42", vec!["user:delete".into()]).await?;
 
-// has_* returns bool — do not use ?
-if StpUtil::has_permission_with_type("admin", "42", "user:delete").await {
+// has_* of SaLogic return a Result, so a storage failure is not mistaken for "no permission"
+if admin.has_permission("42", "user:delete").await? {
     // ...
 }
 
-StpUtil::kick_out_with_type("admin", "42").await?;
-StpUtil::get_token_by_login_id_with_type("admin", "42").await?;
-StpUtil::disable_with_type("admin", "42", 3600).await?;
+admin.kick_out("42").await?;
+admin.get_token_by_login_id("42").await?;
+admin.disable("42", 3600).await?;
 ```
 
-Short methods without `_with_type` use “current context login_type, else default” (except `login` / `login_with_extra`, as noted above).
+The short methods of `StpUtil` use “current context login_type, else default” (except `login` / `login_with_extra`, as noted above).
 
 ## Related
 

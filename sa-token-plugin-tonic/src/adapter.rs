@@ -1,213 +1,113 @@
-// Author: 金书记
-//
-// 中文 | English
-// Tonic gRPC 请求/响应适配器 | Tonic gRPC request/response adapters
-//
-// 修复 #4: from_metadata 使用 to_str() 而非 format!("{:?}")
-// 新增 TonicCapturedRequest 供 run_auth_flow 使用
+//! 请求与响应的适配 | Request and response adapters
 
-use http::{HeaderMap, Request as HttpRequest};
-use sa_token_adapter::utils::parse_cookies;
-use sa_token_adapter::{CookieOptions, SaRequest, SaResponse};
+use std::borrow::Cow;
+
+use http::HeaderMap;
+use sa_token_adapter::context::{CookieOptions, SaResponse};
+use sa_token_adapter::utils::build_cookie_string;
+use sa_token_plugin_common::{RequestView, impl_sa_request};
 use serde::Serialize;
-use std::collections::HashMap;
+use tonic::metadata::MetadataMap;
 
-// ============================================================================
-// 中文: gRPC 请求快照（供 run_auth_flow 使用）
-// English: gRPC request snapshot (for run_auth_flow)
-// ============================================================================
+use crate::interceptor::SaTokenGrpcPath;
 
-/// 中文: gRPC 请求快照，在 `.await` 前从 HTTP 或 metadata 克隆，避免跨 await 借用
-/// English: gRPC request snapshot, cloned from HTTP or metadata before `.await` to avoid cross-await borrows
-#[derive(Debug, Clone)]
-pub struct TonicCapturedRequest {
-    headers: HashMap<String, String>,
-    method: String,
-    path: String,
+#[derive(Clone, Copy)]
+enum Headers<'a> {
+    Http(&'a HeaderMap),
+    Metadata(&'a MetadataMap),
 }
 
-impl TonicCapturedRequest {
-    /// 中文: 从 `http::Request` 捕获（`SaTokenGrpcLayer` Tower 层使用）
-    /// English: Capture from `http::Request` (used by `SaTokenGrpcLayer` Tower layer)
-    pub fn from_http<T>(req: &HttpRequest<T>) -> Self {
-        let mut headers = HashMap::new();
-        for (key, value) in req.headers().iter() {
-            if let Ok(v) = value.to_str() {
-                headers.insert(key.as_str().to_string(), v.to_string());
-            }
-        }
+/// 借用请求，实现 `SaRequest` | Borrows a request and implements `SaRequest`
+pub struct TonicRequestAdapter<'a> {
+    headers: Headers<'a>,
+    path: Cow<'a, str>,
+}
+
+impl std::fmt::Debug for TonicRequestAdapter<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 请求头可能含有凭证 | Headers may carry credentials
+        f.debug_struct("TonicRequestAdapter")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> TonicRequestAdapter<'a> {
+    /// 包装 Tower 层收到的 HTTP 请求 | Wrap the HTTP request a Tower layer receives
+    pub fn from_http<T>(request: &'a http::Request<T>) -> Self {
         Self {
-            headers,
-            method: req.method().as_str().to_string(),
-            path: req.uri().path().to_string(),
+            headers: Headers::Http(request.headers()),
+            path: Cow::Borrowed(request.uri().path()),
         }
     }
 
-    /// 中文: 从 tonic metadata 捕获（`GrpcServerInterceptor` 使用）
-    /// English: Capture from tonic metadata (used by `GrpcServerInterceptor`)
+    /// 包装拦截器或处理函数收到的请求。路径取自 [`SaTokenGrpcPath`] 或 `GrpcMethod` 扩展，
+    /// 都没有时为空。
     ///
-    /// 中文: 修复: 使用 `to_str()` 而非 `format!("{:?}")` 避免 Debug 引号污染
-    /// English: Fix: uses `to_str()` instead of `format!("{:?}")` to avoid Debug quote pollution
-    /// 中文: 解析 gRPC path（用于 Interceptor，无 HTTP URI 时）
-    /// English: Resolve gRPC path (for Interceptor when HTTP URI is unavailable)
-    pub fn resolve_grpc_path<T>(request: &tonic::Request<T>) -> String {
-        if let Some(p) = request.extensions().get::<crate::error::SaTokenGrpcPath>() {
-            return p.0.clone();
-        }
-        if let Some(m) = request.extensions().get::<tonic::GrpcMethod<'_>>() {
-            return format!("/{}/{}", m.service(), m.method());
-        }
-        String::new()
+    /// Wrap the request an interceptor or handler receives. The path comes from the
+    /// [`SaTokenGrpcPath`] or `GrpcMethod` extension and is empty without either.
+    pub fn from_request<T>(request: &'a tonic::Request<T>) -> Self {
+        let extensions = request.extensions();
+        let path = if let Some(path) = extensions.get::<SaTokenGrpcPath>() {
+            Cow::Borrowed(path.0.as_str())
+        } else if let Some(method) = extensions.get::<tonic::GrpcMethod<'static>>() {
+            Cow::Owned(format!("/{}/{}", method.service(), method.method()))
+        } else {
+            Cow::Borrowed("")
+        };
+        Self::from_metadata(request.metadata(), path)
     }
 
-    pub fn from_metadata(
-        metadata: &tonic::metadata::MetadataMap,
-        path: String,
-        method: impl Into<String>,
-    ) -> Self {
-        let mut headers = HashMap::new();
-        for item in metadata.iter() {
-            if let tonic::metadata::KeyAndValueRef::Ascii(key, value) = item {
-                if let Ok(s) = value.to_str() {
-                    headers.insert(key.as_str().to_string(), s.to_string());
-                }
-            }
-        }
+    /// 由 metadata 和 gRPC 路径构造 | Build from metadata and the gRPC path
+    pub fn from_metadata(metadata: &'a MetadataMap, path: impl Into<Cow<'a, str>>) -> Self {
         Self {
-            headers,
-            method: method.into(),
-            path,
+            headers: Headers::Metadata(metadata),
+            path: path.into(),
         }
     }
 }
 
-impl SaRequest for TonicCapturedRequest {
-    fn get_header(&self, name: &str) -> Option<String> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.clone())
+impl RequestView for TonicRequestAdapter<'_> {
+    fn header_values<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
+        let (http, metadata) = match self.headers {
+            Headers::Http(headers) => (Some(headers), None),
+            Headers::Metadata(metadata) => (None, Some(metadata)),
+        };
+        let http = http
+            .into_iter()
+            .flat_map(move |headers| headers.get_all(name).iter())
+            .filter_map(|value| value.to_str().ok());
+        // metadata 只接受小写键 | Metadata accepts lower-case keys only
+        let name = name.to_ascii_lowercase();
+        let metadata = metadata
+            .into_iter()
+            .flat_map(move |metadata| metadata.get_all(name.as_str()).iter())
+            .filter_map(|value| value.to_str().ok());
+        http.chain(metadata)
     }
 
-    fn get_cookie(&self, name: &str) -> Option<String> {
-        self.get_header("cookie")
-            .and_then(|cookies| parse_cookies(&cookies).get(name).cloned())
-    }
-
-    fn get_param(&self, _name: &str) -> Option<String> {
+    fn raw_query(&self) -> Option<&str> {
         None
     }
 
-    fn get_path(&self) -> String {
-        self.path.clone()
+    fn raw_path(&self) -> &str {
+        &self.path
     }
 
-    fn get_method(&self) -> String {
-        self.method.clone()
-    }
-}
-
-// ============================================================================
-// 中文: gRPC 请求适配器（旧接口兼容）
-// English: gRPC request adapter (legacy interface compat)
-// ============================================================================
-
-/// 中文: gRPC 请求适配器，用于包装 tonic metadata
-/// English: gRPC request adapter that wraps tonic metadata
-pub struct TonicRequestAdapter {
-    headers: HashMap<String, String>,
-    method: String,
-    path: String,
-}
-
-impl TonicRequestAdapter {
-    /// 中文: 从 headers、method 和 path 创建请求适配器
-    /// English: Create a new request adapter from headers, method and path
-    pub fn new(headers: HashMap<String, String>, method: String, path: String) -> Self {
-        Self {
-            headers,
-            method,
-            path,
-        }
-    }
-
-    /// 中文: 从 tonic metadata map 创建请求适配器（委托 TonicCapturedRequest 避免重复逻辑）
-    /// English: Create from tonic metadata map (delegates to TonicCapturedRequest to avoid duplication)
-    pub fn from_metadata(
-        metadata: &tonic::metadata::MetadataMap,
-        method: String,
-        path: String,
-    ) -> Self {
-        let cap = TonicCapturedRequest::from_metadata(metadata, path, method);
-        Self {
-            headers: cap.headers,
-            method: cap.method,
-            path: cap.path,
-        }
-    }
-
-    /// 中文: 从 http HeaderMap 创建请求适配器
-    /// English: Create from http HeaderMap
-    pub fn from_header_map(headers: &HeaderMap, method: String, path: String) -> Self {
-        let mut map = HashMap::new();
-        for (key, value) in headers.iter() {
-            let k = key.to_string();
-            let v = value.to_str().unwrap_or("");
-            map.insert(k, v.to_string());
-        }
-        Self {
-            headers: map,
-            method,
-            path,
-        }
-    }
-
-    /// 中文: 获取所有请求头
-    /// English: Get all headers
-    pub fn headers(&self) -> &HashMap<String, String> {
-        &self.headers
-    }
-
-    /// 中文: 根据名称获取请求头
-    /// English: Get header by name
-    pub fn get(&self, name: &str) -> Option<&String> {
-        self.headers.get(name)
+    fn method_name(&self) -> Cow<'_, str> {
+        // gRPC 请求都是 POST | Every gRPC request is a POST
+        Cow::Borrowed("POST")
     }
 }
 
-impl SaRequest for TonicRequestAdapter {
-    fn get_header(&self, name: &str) -> Option<String> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.clone())
-    }
+impl_sa_request!([] TonicRequestAdapter<'_>);
 
-    fn get_cookie(&self, name: &str) -> Option<String> {
-        self.get_header("cookie")
-            .and_then(|cookies| parse_cookies(&cookies).get(name).cloned())
-    }
-
-    fn get_param(&self, _name: &str) -> Option<String> {
-        None
-    }
-
-    fn get_path(&self) -> String {
-        self.path.clone()
-    }
-
-    fn get_method(&self) -> String {
-        self.method.clone()
-    }
-}
-
-// ============================================================================
-// 中文: gRPC 响应适配器
-// English: gRPC response adapter
-// ============================================================================
-
-/// 中文: gRPC 响应适配器
-/// English: Response wrapper for gRPC responses
+/// 收集响应头，供处理函数写入 metadata。gRPC 响应没有 HTTP 状态码和 JSON 响应体，这两项只
+/// 供读取。
+///
+/// Collects response headers for the handler to add to its metadata. A gRPC response has no
+/// HTTP status or JSON body; those two are kept for reading only.
+#[derive(Debug)]
 pub struct TonicResponseAdapter {
     status: u16,
     headers: Vec<(String, String)>,
@@ -215,9 +115,9 @@ pub struct TonicResponseAdapter {
 }
 
 impl TonicResponseAdapter {
-    /// 中文: 创建新的响应适配器
-    /// English: Create a new response adapter
-    pub fn new() -> Self {
+    /// 创建 | Create
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             status: 200,
             headers: Vec::new(),
@@ -225,20 +125,20 @@ impl TonicResponseAdapter {
         }
     }
 
-    /// 中文: 获取响应状态码
-    /// English: Get the response status
-    pub fn status(&self) -> u16 {
+    /// 状态码 | Status code
+    #[must_use]
+    pub const fn status(&self) -> u16 {
         self.status
     }
 
-    /// 中文: 获取所有响应头
-    /// English: Get all headers
+    /// 全部响应头 | Every header
+    #[must_use]
     pub fn headers(&self) -> &[(String, String)] {
         &self.headers
     }
 
-    /// 中文: 获取响应体
-    /// English: Get the response body
+    /// 响应体 | Body
+    #[must_use]
     pub fn body(&self) -> Option<&str> {
         self.body.as_deref()
     }
@@ -252,29 +152,14 @@ impl Default for TonicResponseAdapter {
 
 impl SaResponse for TonicResponseAdapter {
     fn set_header(&mut self, name: &str, value: &str) {
+        self.headers
+            .retain(|(known, _)| !known.eq_ignore_ascii_case(name));
         self.headers.push((name.to_string(), value.to_string()));
     }
 
     fn set_cookie(&mut self, name: &str, value: &str, options: CookieOptions) {
-        let mut cookie = format!("{}={}", name, value);
-
-        if let Some(domain) = options.domain {
-            cookie.push_str(&format!("; Domain={}", domain));
-        }
-        if let Some(path) = options.path {
-            cookie.push_str(&format!("; Path={}", path));
-        }
-        if let Some(max_age) = options.max_age {
-            cookie.push_str(&format!("; Max-Age={}", max_age));
-        }
-        if options.http_only {
-            cookie.push_str("; HttpOnly");
-        }
-        if options.secure {
-            cookie.push_str("; Secure");
-        }
-
-        self.set_header("Set-Cookie", &cookie);
+        let cookie = build_cookie_string(name, value, options);
+        self.headers.push(("set-cookie".to_string(), cookie));
     }
 
     fn set_status(&mut self, status: u16) {
@@ -282,10 +167,34 @@ impl SaResponse for TonicResponseAdapter {
     }
 
     fn set_json_body<U: Serialize>(&mut self, body: U) -> Result<(), serde_json::Error> {
-        let json = serde_json::to_string(&body)?;
-        self.body = Some(json);
-        self.headers
-            .push(("Content-Type".to_string(), "application/json".to_string()));
+        self.body = Some(serde_json::to_string(&body)?);
+        self.set_header("content-type", "application/json");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sa_token_adapter::SaRequest;
+
+    use super::*;
+
+    #[test]
+    fn metadata_names_ignore_case() {
+        let mut metadata = MetadataMap::new();
+        metadata.insert("authorization", "Bearer abc".parse().unwrap());
+        let adapter = TonicRequestAdapter::from_metadata(&metadata, "/s/m");
+        for name in ["authorization", "Authorization", "AUTHORIZATION"] {
+            assert_eq!(adapter.header(name).as_deref(), Some("Bearer abc"));
+        }
+        assert_eq!(adapter.path(), "/s/m");
+    }
+
+    #[test]
+    fn cookies_do_not_replace_each_other() {
+        let mut adapter = TonicResponseAdapter::new();
+        adapter.set_cookie("other", "1", CookieOptions::default());
+        adapter.set_cookie("sa-token", "abc", CookieOptions::default());
+        assert_eq!(adapter.headers().len(), 2);
     }
 }

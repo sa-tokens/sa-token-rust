@@ -1,7 +1,8 @@
 [package]
 name = "actix-web-example"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
+rust-version = "1.101.0"
 publish = false
 
 [features]
@@ -20,7 +21,6 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 anyhow = "1.0.98"
 urlencoding = "2.1.3"
-futures = "0.3.31"
 tokio = { version = "1.54.1", features = ["full"] }
 
 [lints.rust]

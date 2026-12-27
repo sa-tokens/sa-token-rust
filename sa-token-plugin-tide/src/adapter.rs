@@ -1,93 +1,87 @@
-// Author: 金书记
-//
-// 中文 | English
-// Tide 请求/响应适配器 | Tide request/response adapter
+//! 请求与响应的适配 | Request and response adapters
 
-use sa_token_adapter::{CookieOptions, SaRequest, SaResponse, build_cookie_string};
+use std::borrow::Cow;
+
+use sa_token_adapter::context::{CookieOptions, SaResponse};
+use sa_token_adapter::utils::build_cookie_string;
+use sa_token_plugin_common::{ExtensionStore, RequestView, impl_sa_request};
 use serde::Serialize;
-use tide_017::{Request, Response, StatusCode};
+use tide::{Request, Response, StatusCode};
 
-/// 中文 | English
-/// Tide 请求适配器 | Tide request adapter
+/// 借用请求，实现 `SaRequest` | Borrows a request and implements `SaRequest`
 pub struct TideRequestAdapter<'a, State> {
     request: &'a Request<State>,
 }
 
+impl<State> std::fmt::Debug for TideRequestAdapter<'_, State> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // 请求头可能含有凭证 | Headers may carry credentials
+        f.debug_struct("TideRequestAdapter")
+            .field("path", &self.request.url().path())
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a, State> TideRequestAdapter<'a, State> {
-    /// 中文 | English
-    /// 创建新的请求适配器 | Create a new request adapter
-    pub fn new(request: &'a Request<State>) -> Self {
+    /// 包装请求 | Wrap a request
+    #[must_use]
+    pub const fn new(request: &'a Request<State>) -> Self {
         Self { request }
     }
 }
 
-impl<'a, State> SaRequest for TideRequestAdapter<'a, State> {
-    fn get_header(&self, name: &str) -> Option<String> {
+impl<State> RequestView for TideRequestAdapter<'_, State> {
+    fn header_values<'a>(&'a self, name: &str) -> impl Iterator<Item = &'a str> {
         self.request
             .header(name)
-            .and_then(|v| v.as_str().parse().ok())
+            .into_iter()
+            .flat_map(|values| values.iter())
+            .map(tide::http::headers::HeaderValue::as_str)
     }
 
-    fn get_cookie(&self, name: &str) -> Option<String> {
-        // 先尝试使用 cookie 方法 | First try using cookie method
-        if let Some(cookie) = self.request.cookie(name) {
-            return Some(cookie.value().to_string());
-        }
-
-        // 如果没有找到，手动解析 Cookie 头 | If not found, manually parse Cookie header
-        if let Some(cookie_header) = self.request.header("cookie")
-            && let Some(cookie_str) = cookie_header.get(0)
-        {
-            let cookies = sa_token_adapter::utils::parse_cookies(cookie_str.as_str());
-            if let Some(value) = cookies.get(name) {
-                return Some(value.to_string());
-            }
-        }
-
-        None
+    fn raw_query(&self) -> Option<&str> {
+        self.request.url().query()
     }
 
-    fn get_param(&self, name: &str) -> Option<String> {
-        // 先尝试使用 query_pairs 方法 | First try using query_pairs method
-        if let Some((_, value)) = self.request.url().query_pairs().find(|(k, _)| k == name) {
-            return Some(value.to_string());
-        }
-
-        // 如果没有找到，手动解析查询字符串 | If not found, manually parse query string
-        if let Some(query) = self.request.url().query() {
-            let params = sa_token_adapter::utils::parse_query_string(query);
-            if let Some(value) = params.get(name) {
-                return Some(value.to_string());
-            }
-        }
-
-        None
+    fn raw_path(&self) -> &str {
+        self.request.url().path()
     }
 
-    fn get_path(&self) -> String {
-        self.request.url().path().to_string()
+    fn method_name(&self) -> Cow<'_, str> {
+        Cow::Owned(self.request.method().to_string())
     }
 
-    fn get_method(&self) -> String {
-        self.request.method().to_string()
+    fn remote_ip(&self) -> Option<String> {
+        self.request.remote().map(str::to_string)
     }
 }
 
-/// 中文 | English
-/// Tide 响应适配器 | Tide response adapter
+impl_sa_request!([State] TideRequestAdapter<'_, State>);
+
+/// 写入 tide 的请求扩展 | Writes to the request extensions of tide
+pub(crate) struct Extensions<'a, State>(pub(crate) &'a mut Request<State>);
+
+impl<State> ExtensionStore for Extensions<'_, State> {
+    fn put<T: Clone + Send + Sync + 'static>(&mut self, value: T) {
+        self.0.set_ext(value);
+    }
+}
+
+/// 响应的写入适配 | Writes to a response
+#[derive(Debug)]
 pub struct TideResponseAdapter {
     response: Response,
 }
 
 impl TideResponseAdapter {
-    /// 中文 | English
-    /// 创建新的响应适配器 | Create a new response adapter
-    pub fn new(response: Response) -> Self {
+    /// 包装响应 | Wrap a response
+    #[must_use]
+    pub const fn new(response: Response) -> Self {
         Self { response }
     }
 
-    /// 中文 | English
-    /// 获取内部响应对象 | Get inner response object
+    /// 取回响应 | Take the response back
+    #[must_use]
     pub fn into_response(self) -> Response {
         self.response
     }
@@ -99,24 +93,35 @@ impl SaResponse for TideResponseAdapter {
     }
 
     fn set_cookie(&mut self, name: &str, value: &str, options: CookieOptions) {
-        let cookie_string = build_cookie_string(name, value, options);
-        self.set_header("Set-Cookie", &cookie_string);
+        // 追加而不是替换，保留先前写入的 cookie | Append, keeping cookies set earlier
+        let cookie = build_cookie_string(name, value, options);
+        self.response.append_header("set-cookie", cookie);
     }
 
     fn set_status(&mut self, status: u16) {
-        // Tide 使用自己的 StatusCode 类型
-        let status_code = StatusCode::try_from(status).unwrap_or(StatusCode::Ok);
-        self.response.set_status(status_code);
+        if let Ok(status) = StatusCode::try_from(status) {
+            self.response.set_status(status);
+        }
     }
 
     fn set_json_body<U: Serialize>(&mut self, body: U) -> Result<(), serde_json::Error> {
-        match serde_json::to_string(&body) {
-            Ok(json) => {
-                self.response.set_body(json);
-                self.response.set_content_type("application/json");
-                Ok(())
-            }
-            Err(e) => Err(e),
-        }
+        self.response.set_body(serde_json::to_vec(&body)?);
+        self.response.set_content_type("application/json");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookies_do_not_replace_each_other() {
+        let mut adapter = TideResponseAdapter::new(Response::new(200));
+        adapter.set_cookie("other", "1", CookieOptions::default());
+        adapter.set_cookie("sa-token", "abc", CookieOptions::default());
+        let response = adapter.into_response();
+        let cookies = response.header("set-cookie").unwrap();
+        assert_eq!(cookies.iter().count(), 2);
     }
 }
