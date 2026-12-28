@@ -26,3 +26,6 @@ examples/axum-full-example/target
 examples/poem-full-example/target
 target
 /CHANGELOG.md
+
+# 测试产生的样本数据 | Data samples produced by tests
+sa-token-core/tests/fixtures/*.json

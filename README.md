@@ -6,10 +6,10 @@ A lightweight, high-performance authentication and authorization framework for R
 
 ## ✨ Features
 
-- 🚀 **Multiple Web Framework Support**: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
+- 🚀 **Multiple Web Framework Support**: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex, and Tonic (gRPC)
 - 🔐 **Complete Authentication**: Login, logout, token validation, session management
 - 🛡️ **Fine-grained Authorization**: Permission and role-based access control
-- 💾 **Flexible Storage**: Memory and Redis backends (PostgreSQL is experimental); pluggable `SaSerializer` (JSON default, optional `fory` binary)
+- 💾 **Flexible Storage**: Memory and Redis backends (PostgreSQL is experimental and cannot keep logins); pluggable `SaSerializer` (JSON default, optional `fory` binary)
 - 🎯 **Easy to Use**: Procedural macros and utility classes for simple integration
 - ⚡ **High Performance**: Zero-copy design, async/await support
 - 🔧 **Highly Configurable**: Token timeout, cookie options, custom token names
@@ -112,11 +112,11 @@ Procedural macros for annotation-style authentication:
 - `#[sa_ignore("/full/route/path")]`: Exempt the route from `PathAuthConfig` rules
 
 ### 4. **Web Framework Plugins**
-Supported frameworks: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
+Supported frameworks: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex, and Tonic (gRPC)
 
 All plugins provide:
 - State management with Builder pattern
-- Dual middleware (basic + login-required)
+- Middleware that validates the token, applies path rules, or requires a login, permission or role
 - Three extractors (required, optional, LoginId)
 - Request/Response adapters
 - Token extraction from Header/Cookie/Query
@@ -145,7 +145,8 @@ use sa_token_plugin_axum::*;  // ✨ Everything you need!
 // - SaTokenManager, StpUtil
 // - MemoryStorage, RedisStorage (with features)
 // - All macros: #[sa_check_login], #[sa_check_permission]
-// - JWT, OAuth2, WebSocket, Online users, etc.
+// - JWT, nonce, refresh tokens, event listeners, etc.
+// OAuth2, single sign-on and online users are separate crates, see "Optional extensions" below
 ```
 
 **Choose your storage backend with features:**
@@ -257,7 +258,7 @@ use std::sync::Arc;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Connect to Redis with password
     let storage = RedisStorage::new(
-        "redis://:Aq23-hjPwFB3mBDNFp3W1@localhost:6379/0",
+        "redis://:your-password@localhost:6379/0",
         "sa-token:"
     ).await?;
     
@@ -282,7 +283,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = RedisConfig {
         host: "localhost".to_string(),
         port: 6379,
-        password: Some("Aq23-hjPwFB3mBDNFp3W1".to_string()),
+        password: Some("your-password".to_string()),
         database: 0,
         pool_size: 10,
     };
@@ -310,7 +311,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let storage = RedisStorage::builder()
         .host("localhost")
         .port(6379)
-        .password("Aq23-hjPwFB3mBDNFp3W1")
+        .password("your-password")
         .database(0)
         .key_prefix("sa-token:")
         .build()
@@ -332,7 +333,7 @@ use sa_token_core::StpUtil;
 
 // User login
 let token = StpUtil::login("user_id_10001").await?;
-println!("Token: {}", token.value());
+println!("Token: {token}");
 
 // Set permissions and roles
 StpUtil::set_permissions(
@@ -350,44 +351,58 @@ StpUtil::set_roles(
 
 ```rust
 use axum::{Router, routing::get};
-use sa_token_plugin_axum::{SaTokenMiddleware, LoginIdExtractor};
+use sa_token_plugin_axum::*;
 
 async fn user_info(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
-    format!("Current user: {}", login_id)
+    format!("Current user: {login_id}")
 }
 
-async fn admin_panel(login_id: LoginIdExtractor) -> String {
-    // Check permission
-    if !StpUtil::has_permission(&login_id.0, "admin:panel").await {
+async fn admin_panel(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    if !StpUtil::has_permission(&login_id, "admin:panel").await {
         return "No permission".to_string();
     }
-    format!("Welcome admin: {}", login_id.0)
+    format!("Welcome admin: {login_id}")
 }
 
-let app = Router::new()
+// Reject anonymous requests by path; list public routes in `exclude`
+let rules = PathAuthConfig::new()
+    .include(vec!["/**".into()])
+    .exclude(vec!["/login".into(), "/health".into()]);
+
+let app: Router = Router::new()
     .route("/user/info", get(user_info))
     .route("/admin/panel", get(admin_panel))
-    .layer(SaTokenMiddleware::new(state));
+    .layer(SaTokenLayer::with_path_auth(state, rules)); // after every route
 ```
+
+See [path-based authentication](doc/guide/path-auth.md) for the rule syntax, nested routers and CORS.
 
 ### 5. Using Procedural Macros
 
+The macros go on an `async fn` returning `Result<T, E>` where `E: From<SaTokenError>`. For axum use the ready-made `SaTokenRejection`:
+
 ```rust
-use sa_token_macro::*;
+use sa_token_plugin_axum::*;
 
 #[sa_check_login]
-async fn protected_route() -> &'static str {
-    "This route requires login"
+async fn protected_route() -> Result<&'static str, SaTokenRejection> {
+    Ok("This route requires login")
 }
 
 #[sa_check_permission("user:delete")]
-async fn delete_user(user_id: String) -> &'static str {
-    "User deleted"
+async fn delete_user() -> Result<&'static str, SaTokenRejection> {
+    Ok("User deleted")
 }
 
 #[sa_check_role("admin")]
-async fn admin_only() -> &'static str {
-    "Admin only content"
+async fn admin_only() -> Result<&'static str, SaTokenRejection> {
+    Ok("Admin only content")
+}
+
+// Exempt from path rules. Give the full route path, prefixes of nested routers included
+#[sa_ignore("/api/{id}/user/login", method = "POST")]
+async fn login() -> &'static str {
+    "ok"
 }
 ```
 
@@ -423,11 +438,11 @@ impl SaTokenListener for MyListener {
 }
 
 // Register listener
-StpUtil::register_listener(Arc::new(MyListener)).await;
+StpUtil::register_listener(Arc::new(MyListener));
 
 // Or use built-in logging listener
 use sa_token_core::LoggingListener;
-StpUtil::register_listener(Arc::new(LoggingListener)).await;
+StpUtil::register_listener(Arc::new(LoggingListener));
 
 // Events are automatically triggered
 let token = StpUtil::login("user_123").await?; // Triggers Login event
@@ -460,11 +475,9 @@ let config = SaTokenConfig::builder()
 | **Random64** | 64 chars | `a3f5c9d8...` | Longer random string, higher security |
 | **Random128** | 128 chars | `a3f5c9d8...` | Maximum random length, ultra-secure |
 | **Jwt** | Variable | `eyJhbGc...` | Self-contained token with claims ([JWT Guide](doc/guide/jwt.md)) |
-| **Hash** ⭐ | 64 chars | `472c7dce...` | SHA256 hash with user info, traceable |
-| **Timestamp** ⭐ | ~30 chars | `1760404107094_a8f4f17d88fcddb8` | Includes timestamp, easy to track |
-| **Tik** ⭐ | 8 chars | `GIxYHHD5` | Short and shareable, perfect for URLs |
-
-⭐ = New in this version
+| **Hash** | 64 chars | `472c7dce...` | SHA256 hash with user info, traceable |
+| **Timestamp** | ~30 chars | `1760404107094_a8f4f17d88fcddb8` | Includes timestamp, easy to track |
+| **Tik** | 8 chars | `GIxYHHD5` | Short and shareable, perfect for URLs |
 
 #### Token Style Examples
 
@@ -708,120 +721,183 @@ let terminal = StpUtil::get_terminal_info_by_token(&token).await?;
 
 ## 📚 Framework Integration Examples
 
+Each program below is complete and runs as is. For Salvo, Tide, Gotham, Ntex and Tonic see the README of the plugin.
+
 ### Axum
 
 ```rust
-use axum::{Router, routing::{get, post}};
-use sa_token_plugin_axum::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
+use std::sync::Arc;
 
-let state = SaTokenState::builder()
-    .storage(Arc::new(MemoryStorage::new()))
-    .build();
+use axum::{Router, routing::get};
+use sa_token_plugin_axum::*;
 
-let app = Router::new()
-    .route("/user/info", get(user_info))
-    .layer(SaTokenMiddleware::new(state));
+async fn login() -> String {
+    StpUtil::login("user_1").await.map_or_else(|e| e.to_string(), |t| t.to_string())
+}
+
+async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[sa_check_permission("user:delete")]
+async fn delete_user() -> Result<&'static str, SaTokenRejection> {
+    Ok("deleted")
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    let app: Router = Router::new()
+        .route("/login", get(login))
+        .route("/me", get(me))
+        .route("/user/delete", get(delete_user))
+        .layer(SaTokenLayer::new(state.clone()))
+        .with_state(state);
+    axum::serve(tokio::net::TcpListener::bind("127.0.0.1:3000").await?, app).await
+}
 ```
 
 ### Actix-web
 
+Create `state` outside the closure of `HttpServer::new`: the closure runs once per worker, so an in-memory storage created inside it is separate for each and valid tokens randomly get a 401.
+
 ```rust
+use std::sync::Arc;
+
 use actix_web::{App, HttpServer, web};
-use sa_token_plugin_actix_web::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
+use sa_token_plugin_actix_web::*;
 
-// Initialize Sa-Token
-let sa_token_manager = conf::init_sa_token(None)
+async fn login() -> actix_web::Result<String> {
+    let token = StpUtil::login("user_1").await.map_err(|e| sa_token_error(&e))?;
+    Ok(token.to_string())
+}
+
+async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    HttpServer::new(move || {
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .wrap(SaTokenMiddleware::new(state.clone()))
+            .route("/login", web::get().to(login))
+            .route("/me", web::get().to(me))
+    })
+    .bind("127.0.0.1:3000")?
+    .run()
     .await
-    .expect("Sa-Token initialization failed");
-
-// Create Sa-Token state
-let sa_token_state = SaTokenState {
-    manager: sa_token_manager.clone(),
-};
-
-// Create data for application state
-let sa_token_data = web::Data::new(sa_token_state.clone());
-
-HttpServer::new(move || {
-    App::new()
-        // Register middleware
-        .wrap(Logger::default())
-        .app_data(sa_token_data.clone()) // Inject Sa-Token into application state
-        .wrap(SaTokenMiddleware::new(sa_token_state.clone()))
-        
-        // Routes
-        .route("/api/login", web::post().to(login))
-        .route("/api/user/info", web::get().to(user_info))
-})
-.bind("0.0.0.0:3000")?
-.run()
-.await
-
-// For a complete example, see examples/actix-web-example/
+}
 ```
 
 ### Poem
 
 ```rust
-use poem::{Route, Server};
-use sa_token_plugin_poem::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
+use std::sync::Arc;
 
-let state = SaTokenState::builder()
-    .storage(Arc::new(MemoryStorage::new()))
-    .build();
+use poem::{EndpointExt, Route, Server, get, handler, listener::TcpListener};
+use sa_token_plugin_poem::*;
 
-let app = Route::new()
-    .at("/user/info", poem::get(user_info))
-    .with(SaTokenMiddleware::new(state));
+#[handler]
+async fn login() -> poem::Result<String> {
+    let token = StpUtil::login("user_1").await.map_err(|e| sa_token_error(&e))?;
+    Ok(token.to_string())
+}
 
-Server::new(TcpListener::bind("127.0.0.1:8080"))
-    .run(app)
-    .await
+#[handler]
+fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    let app = Route::new()
+        .at("/login", get(login))
+        .at("/me", get(me))
+        .with(SaTokenMiddleware::new(state));
+    Server::new(TcpListener::bind("127.0.0.1:3000")).run(app).await
+}
 ```
 
 ### Rocket
 
-```rust
-use rocket::{launch, get, routes};
-use sa_token_plugin_rocket::{SaTokenState, SaTokenFairing, LoginIdGuard};
+Mount routes with `with_sa_token` when their handlers use the macros or the `StpUtil` methods that read the current request.
 
-#[get("/user/info")]
-fn user_info(login_id: LoginIdGuard) -> String {
-    format!("User: {}", login_id.0)
+```rust
+use std::sync::Arc;
+
+use rocket::{get, routes};
+use sa_token_plugin_rocket::*;
+
+#[get("/me")]
+fn me(login_id: LoginIdGuard) -> String {
+    login_id.0
 }
 
-#[launch]
-fn rocket() -> _ {
+#[get("/current")]
+async fn current() -> Option<String> {
+    StpUtil::get_login_id_as_string().await.ok()
+}
+
+#[rocket::main]
+async fn main() -> Result<(), rocket::Error> {
     let state = SaTokenState::builder()
         .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
         .build();
-    
+
     rocket::build()
-        .attach(SaTokenFairing::new(state))
-        .mount("/", routes![user_info])
+        .attach(SaTokenLayer::new(state.clone()))
+        .mount("/", routes![me, current].with_sa_token(&state))
+        .launch()
+        .await?;
+    Ok(())
 }
 ```
 
 ### Warp
 
+Handlers that use the macros or the `StpUtil` methods that read the current request must run inside `TokenData::scope`.
+
 ```rust
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use sa_token_plugin_warp::*;
 use warp::Filter;
-use sa_token_plugin_warp::{SaTokenState, sa_token_filter};
 
-let state = SaTokenState::builder()
-    .storage(Arc::new(MemoryStorage::new()))
-    .build();
+async fn me(token: TokenData) -> Result<String, Infallible> {
+    // 读取当前请求的 `StpUtil` 方法和宏需要在 `scope` 中运行
+    // Reading the current request through `StpUtil` or the macros needs to run inside `scope`
+    let login_id = token.scope(StpUtil::get_login_id_as_string()).await;
+    Ok(login_id.unwrap_or_default())
+}
 
-let routes = warp::path("user")
-    .and(warp::path("info"))
-    .and(sa_token_filter(state))
-    .map(|token_data| {
-        format!("User info")
-    });
+#[tokio::main]
+async fn main() {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
 
-warp::serve(routes)
-    .run(([127, 0, 0, 1], 8080))
-    .await;
+    let me = warp::path("me").and(sa_token_filter(state, None)).and_then(me);
+    warp::serve(me.recover(handle_sa_rejection)).run(([127, 0, 0, 1], 3000)).await;
+}
 ```
 
 ## 📖 Documentation
@@ -830,8 +906,6 @@ warp::serve(routes)
 - [StpUtil API Reference](doc/guide/stp-util.md) - Complete guide to StpUtil utility class
 - [Permission Matching Rules](doc/guide/permission-matching.md) - How permission checking works
 - [Path-Based Authentication](doc/guide/path-auth.md) - Configure path-based authentication
-- [Project plan](docs/PROJECT_PLAN.md) - Goals, structure, key rules and next steps
-- [Architecture](docs/ARCHITECTURE_REFACTOR_zh-CN.md) - Design, invariants and stability rules (Chinese)
 - [Quick Start Guide](doc/guide/quick-start.md) - Get started quickly
 
 ### Feature Guides
@@ -858,7 +932,7 @@ warp::serve(routes)
 - [Examples Directory](examples/) - Working examples for all features
   - `event_listener_example.rs` - Event listener with WebSocket support
   - `jwt_example.rs` - JWT generation and validation
-  - `token_styles_example.rs` - 7 token generation styles
+  - `token_styles_example.rs` - 9 token generation styles
   - `security_features_example.rs` - Nonce & Refresh Token
   - `oauth2_example.rs` - OAuth2 authorization flow
   - `websocket_online_example.rs` - WebSocket auth & online user management
@@ -867,23 +941,29 @@ warp::serve(routes)
   - `axum-full-example/` - Complete Axum framework integration example
   - `actix-web-example/` - Complete Actix-web framework integration example
   - `poem-full-example/` - Complete Poem framework integration example
+  - `tonic-full-example/` - Complete Tonic (gRPC) integration example
+  - `path_auth_example.rs` - Path rules
+  - `stp_util_example.rs` - Common StpUtil operations
+  - `sqlite-storage/` - Plugging in another database
 
 ### Languages
 The guides and the error reference are available in English and Chinese.
 
 ## 📋 Version History
 
-### 0.3 (in development)
+### Version 0.2.1 (Current)
 
 - **One writer for login state**: after a kick-out, logout or ban, access and refresh tokens stop working at once. Logins from older versions are migrated when read; nobody has to log in again.
 - **At most one login read per request**: macros, extractors and `StpUtil` reuse the result of the middleware.
 - **Several instances**: independent `SaTokenManager`s can run in one process without mixing identities.
+- **Path rules**: patterns such as `/api/**/user/**`, `/user/{id}` and `/pl*` work, and nested routers match the full path as well as the one without the prefix. `#[sa_ignore("/full/route/path")]` exempts a route.
+- **No more 401 for valid tokens**: with `auto_renew` on, the renewal window now adapts to the lifetime by default, edge cases of the idle limit and of reading the token are fixed, and debug logs state why a request was rejected.
 - **Split up**: OAuth2, SSO and online users have their own crates, and each framework has a single plugin crate.
 - **Storage**: a backend implements seven methods; a conformance suite, `sa-token-storage-testkit`, and a SQLite example are included.
 
-Read the [migration guide](MIGRATION_0.2.md) before upgrading.
+Read the [migration guide](doc/guide/migration-0.2.md) before upgrading.
 
-### Version 0.2.0 (Current)
+### Version 0.2.0
 
 **PathAuth hardening (false 401 / storage blips):**
 - 🛡️ **Single-load auth**: `process_auth` / `run_auth_flow` call `load_and_touch` once (no more `is_valid` + `get_token_info` double IO).
@@ -1110,10 +1190,10 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .storage(Arc::new(MemoryStorage::new()))
     // ── basics ──────────────────────────────────────────
     .token_name("sa-token")             // token name in header/cookie
-    .timeout(2_592_000)                  // token validity (s); -1 =永久
+    .timeout(2_592_000)                  // token validity (s); -1 = permanent
     .active_timeout(-1)                  // inactivity freeze (s); -1 = off
     .dynamic_active_timeout(false)       // per-token dynamic active_timeout
-    .auto_renew(false)                   // auto-renew on access
+    .auto_renew(false)                   // renew on access; off by default
     .token_style(TokenStyle::Uuid)       // Uuid/SimpleUuid/Random32/64/128/Jwt/Hash/Timestamp/Tik
     // ── concurrency / multi-login ───────────────────────
     .is_concurrent(true)                 // allow concurrent logins

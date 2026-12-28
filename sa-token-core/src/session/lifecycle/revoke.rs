@@ -51,8 +51,8 @@ pub(super) enum Burial {
     Foreign,
 }
 
-/// token 是否属于该条目。0.2 写入的 token 没有 uid，改为比较账号。
-/// Whether a token belongs to an entry; tokens from 0.2 lack a uid, so compare the account.
+/// token 是否属于该条目。旧版本写入的 token 没有 uid，改为比较账号。
+/// Whether a token belongs to an entry; older tokens lack a uid, so compare the account.
 fn owns(account: &Account, uid: &str, info: &TokenInfo) -> bool {
     info.login_uid.as_deref().map_or_else(
         || &Account::new(&info.login_type, &info.login_id) == account,

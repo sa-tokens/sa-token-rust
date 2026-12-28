@@ -84,21 +84,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("   StpUtil::login(\"{user_id}\")");
     println!("   Token: {}\n", token.as_str());
 
-    // 方式2: 使用 login_with_options 自定义多个字段 | Method 2: Use login_with_options with custom fields
+    // 方式2: 用 TokenBuilder 自定义多个字段 | Method 2: Customize fields with TokenBuilder
     let user_id2 = "user_10087";
-    let token2 = manager
-        .login_with_options(
-            user_id2,
-            Some("admin".to_string()),         // login_type
-            Some("iPhone 15 Pro".to_string()), // device
-            Some(json!({"ip": "192.168.1.100", "location": "Beijing"})), // extra_data
-            Some("nonce_abc123".to_string()),  // nonce
-            None,                              // expire_time (使用配置的过期时间)
-        )
+    let token2 = StpUtil::builder(user_id2)
+        .login_type("admin")
+        .device("iPhone 15 Pro")
+        .extra_data(json!({"ip": "192.168.1.100", "location": "Beijing"}))
+        .nonce("nonce_abc123")
+        .login(None::<String>)
         .await?;
     println!("✅ 方式2 - 自定义字段登录 | Method 2 - Login with Custom Fields:");
     println!(
-        "   manager.login_with_options(login_id, login_type, device, extra_data, nonce, expire_time)"
+        "   StpUtil::builder(id).login_type(..).device(..).extra_data(..).nonce(..).login(None)"
     );
     println!("   Token: {}", token2.as_str());
 

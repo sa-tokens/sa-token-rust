@@ -13,7 +13,6 @@ use axum::{
     Router,
     routing::{get, post},
     Json,
-    extract::State,
 };
 use serde::Deserialize;
 use sa_token_plugin_axum::*;
@@ -22,14 +21,9 @@ mod auth;
 mod stp_util_demo;
 mod login_id_demo;
 mod context_demo;
+mod permission;
 
 use auth::*;
-
-/// 应用状态
-#[derive(Clone)]
-pub struct AppState {
-    pub sa_token: SaTokenState,
-}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -42,17 +36,27 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("🚀 启动 sa-token-rust Axum 完整示例");
 
     // 1. 使用构建器模式创建 sa-token 状态（一行搞定！）
-    let sa_token_state = SaTokenState::builder()
+    let mut builder = SaTokenState::builder()
         .storage(Arc::new(MemoryStorage::new()))
         .token_name("Authorization")
         .timeout(86400)  // 24小时
-        .token_style(sa_token_plugin_axum::TokenStyle::Random64)
-        .build();
+        .token_style(TokenStyle::Random64)
+        // 活跃用户的登录自动续期 | Keep the logins of active users alive
+        .auto_renew(true);
+
+    // 从自己的数据源读取权限（可选） | Read permissions from your own source (optional)
+    let own_permissions = std::env::var("DEMO_STP_INTERFACE").is_ok();
+    if own_permissions {
+        builder = builder.stp_interface(Arc::new(permission::PermissionService::with_test_users()));
+    }
+    let sa_token_state = builder.build();
     
     // StpUtil 已在 build() 时自动初始化
     
     // 2. 初始化测试用户的权限和角色（使用 StpUtil）
-    init_test_permissions().await;
+    if !own_permissions {
+        init_test_permissions().await;
+    }
     
     // 3.1 运行 StpUtil 演示（可选）
     if std::env::var("DEMO_STP_UTIL").is_ok() {
@@ -71,11 +75,6 @@ async fn main() -> anyhow::Result<()> {
         }
         tracing::info!("\n");
     }
-    
-    // 3. 创建应用状态
-    let app_state = AppState {
-        sa_token: sa_token_state,
-    };
     
     // 4. 创建路由
     let app = Router::new()
@@ -106,6 +105,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/permission/remove", post(remove_permission))
         .route("/api/role/list", get(list_roles))
         
+        // 读取当前请求的登录信息 | Read the login of the current request
+        .route("/api/context/token", get(context_demo::demo_get_token))
+        .route("/api/context/is-login", get(context_demo::demo_is_login))
+        .route("/api/context/login-id", get(context_demo::demo_get_login_id_string))
+        .route("/api/context/login-id-long", get(context_demo::demo_get_login_id_long))
+        .route("/api/logout", post(context_demo::demo_logout))
+
         // StpUtil 演示接口
         .route("/api/demo/stp-util", get(demo_stp_util_api));
 
@@ -121,12 +127,9 @@ async fn main() -> anyhow::Result<()> {
             "/api/demo/stp-util".into(),
         ]);
 
-    let app = app
-        .layer(SaTokenLayer::with_path_auth(
-            app_state.sa_token.clone(),
-            path_auth,
-        ))
-        .with_state(app_state);
+    // `protect` 包住整个应用，之后不能再添加路由，因此不会漏掉任何一个
+    // `protect` wraps the whole application; no route can be added afterwards and be missed
+    let app = SaTokenLayer::with_path_auth(sa_token_state, path_auth).protect(app);
     
     // 6. 启动服务器
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
@@ -136,7 +139,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("   user / user123 (普通用户权限)");
     tracing::info!("   guest / guest123 (访客权限)");
     
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app.into_make_service()).await?;
     
     Ok(())
 }
@@ -213,12 +216,11 @@ async fn health_check() -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "status": "ok",
         "service": "sa-token-rust",
-        "version": "0.2.0"
+        "version": env!("CARGO_PKG_VERSION")
     }))
 }
 
 async fn register(
-    State(state): State<AppState>,
     Json(req): Json<RegisterRequest>,
 ) -> Result<Json<ApiResponse<String>>, ApiError> {
     // 实际应用中应该存储到数据库
@@ -233,8 +235,7 @@ async fn register(
 async fn user_info() -> Result<Json<ApiResponse<UserInfo>>, ApiError> {
     // 从当前上下文获取用户 ID（StpUtil 会自动从 SaTokenContext 中获取）
     // Get user ID from current context (StpUtil automatically gets from SaTokenContext)
-    let login_id = StpUtil::get_login_id_as_string().await
-        .map_err(|e| ApiError::Unauthorized(format!("获取用户ID失败: {}", e)))?;
+    let login_id = StpUtil::get_login_id_as_string().await?;
     
     // 根据 login_id 获取用户信息（实际应用中应该查询数据库）
     // Get user info based on login_id (in real app, query database)
@@ -321,8 +322,7 @@ async fn add_permission(
 ) -> Result<Json<ApiResponse<String>>, ApiError> {
     // 使用 StpUtil 添加权限
     StpUtil::add_permission(&req.user_id, req.permission.clone())
-        .await
-        .map_err(|e| ApiError::InternalError(e.to_string()))?;
+        .await?;
     
     tracing::info!("✅ 为用户 {} 添加权限: {}", req.user_id, req.permission);
     Ok(Json(ApiResponse::success(format!(
@@ -345,8 +345,7 @@ async fn remove_permission(
 ) -> Result<Json<ApiResponse<String>>, ApiError> {
     // 使用 StpUtil 移除权限
     StpUtil::remove_permission(&req.user_id, &req.permission)
-        .await
-        .map_err(|e| ApiError::InternalError(e.to_string()))?;
+        .await?;
     
     tracing::info!("✅ 移除用户 {} 的权限: {}", req.user_id, req.permission);
     Ok(Json(ApiResponse::success(format!(
@@ -403,9 +402,7 @@ async fn manage_user(
 // ==================== StpUtil 演示接口 ====================
 
 /// StpUtil 功能演示接口（路径已在 PathAuthConfig::exclude 中放行）
-async fn demo_stp_util_api(
-    State(_state): State<AppState>,
-) -> Result<Json<ApiResponse<String>>, ApiError> {
+async fn demo_stp_util_api() -> Result<Json<ApiResponse<String>>, ApiError> {
     tracing::info!("触发 StpUtil 演示...");
     
     match stp_util_demo::demo_stp_util().await {

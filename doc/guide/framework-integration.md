@@ -98,6 +98,7 @@ rocket::build()
 
 // Warp: use TokenData::scope inside and_then
 use sa_token_plugin_warp::{TokenData, sa_token_filter};
+use warp::Filter;
 
 let me = warp::path!("me")
     .and(sa_token_filter(state.clone(), None))

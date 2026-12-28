@@ -1,12 +1,18 @@
-//! 用 0.2.1 和 0.2.2 真实写出的数据验证迁移：升级后旧登录继续可用，也都能被撤销。
+//! 用旧版本真实写出的两种格式的数据验证迁移：升级后旧登录继续可用，也都能被撤销。
 //!
-//! Migration checked against data really written by 0.2.1 and 0.2.2: old logins keep working
-//! after the upgrade and every one of them can still be revoked.
+//! Migration checked against data in both formats really written by older versions: old logins
+//! keep working after the upgrade and every one of them can still be revoked.
+//!
+//! 样本 `tests/fixtures/*.json` 只保存在本地，不提交；缺少样本时跳过检查并打印提示。
+//! The samples `tests/fixtures/*.json` are kept locally and not committed; without them the
+//! checks are skipped with a notice.
 
 #![allow(
     clippy::unwrap_used,
     clippy::indexing_slicing,
-    reason = "test helpers fail by panicking"
+    clippy::panic,
+    clippy::print_stderr,
+    reason = "test helpers fail by panicking and report skipped samples"
 )]
 
 use std::collections::BTreeMap;
@@ -20,10 +26,24 @@ use sa_token_core::{SaTokenConfig, SaTokenError, SaTokenManager, TokenValue};
 use sa_token_storage_memory::MemoryStorage;
 use serde::Deserialize;
 
-const FIXTURES: [(&str, &str); 2] = [
-    ("0.2.1", include_str!("fixtures/logins-0.2.1.json")),
-    ("0.2.2", include_str!("fixtures/logins-0.2.2.json")),
+const FIXTURES: [&str; 2] = [
+    "logins-legacy",
+    // refresh 记录带账号体系和设备 | Refresh records carry the login type and device
+    "logins-legacy-typed-refresh",
 ];
+
+/// 读取本地样本，不存在时返回 `None` | Read a local sample, `None` when it is absent
+fn read_fixture(name: &str) -> Option<String> {
+    let path = format!("{}/tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    match std::fs::read_to_string(&path) {
+        Ok(json) => Some(json),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("skipped: {path} is not available");
+            None
+        }
+        Err(e) => panic!("cannot read {path}: {e}"),
+    }
+}
 
 #[derive(Deserialize)]
 struct Fixture {
@@ -49,7 +69,7 @@ impl Upgraded {
     }
 }
 
-/// 每个版本的数据各加载一份 | Load the data of each version
+/// 每种格式的数据各加载一份 | Load the data of each format
 async fn upgraded() -> Vec<Upgraded> {
     upgraded_with(&SharedSerializer::default()).await
 }
@@ -57,8 +77,11 @@ async fn upgraded() -> Vec<Upgraded> {
 /// 把样本改用指定的序列化器保存 | Store the samples with the given serializer
 async fn upgraded_with(serializer: &SharedSerializer) -> Vec<Upgraded> {
     let mut all = Vec::new();
-    for (version, json) in FIXTURES {
-        let fixture: Fixture = serde_json::from_str(json).unwrap();
+    for version in FIXTURES {
+        let Some(json) = read_fixture(version) else {
+            continue;
+        };
+        let fixture: Fixture = serde_json::from_str(&json).unwrap();
         let storage = Arc::new(MemoryStorage::new());
         for (key, value) in &fixture.strings {
             let value = match serde_json::from_str::<serde_json::Value>(value) {

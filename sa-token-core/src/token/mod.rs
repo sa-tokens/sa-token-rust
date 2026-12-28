@@ -203,8 +203,8 @@ pub struct TokenInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_until: Option<DateTime<Utc>>,
 
-    /// 一次登录的稳定标识，刷新 token 后不变。0.2 写入的 token 没有它。
-    /// Stable id of the login, unchanged by refreshes. Absent on tokens written by 0.2.
+    /// 一次登录的稳定标识，刷新 token 后不变。旧版本写入的 token 没有它。
+    /// Stable id of the login, unchanged by refreshes. Absent on tokens written by older versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login_uid: Option<String>,
 }

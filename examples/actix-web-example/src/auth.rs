@@ -10,7 +10,7 @@ use actix_web::{
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
-use sa_token_plugin_actix_web::StpUtil;
+use sa_token_plugin_actix_web::{SaTokenError, StpUtil, sa_token_error_response};
 
 // ==================== 请求/响应类型 ====================
 // ==================== Request/Response Types ====================
@@ -82,9 +82,9 @@ impl<T> ApiResponse<T> {
         }
     }
     
-    pub fn error(message: impl Into<String>) -> Self {
+    pub fn error(code: i32, message: impl Into<String>) -> Self {
         Self {
-            code: -1,
+            code,
             message: message.into(),
             data: None,
         }
@@ -94,37 +94,30 @@ impl<T> ApiResponse<T> {
 // ==================== 错误处理 ====================
 // ==================== Error Handling ====================
 
+/// 业务错误。认证错误原样保留，由插件映射为 401、403、428 或 503。
+/// Business errors. Authentication errors are kept as they are; the plugin maps them to 401,
+/// 403, 428 or 503.
 #[derive(Debug)]
 pub enum ApiError {
-    Unauthorized(String),
-    Forbidden(String),
-    BadRequest(String),
+    Auth(SaTokenError),
+    InvalidCredentials,
     InternalError(String),
 }
 
-impl From<sa_token_plugin_actix_web::SaTokenError> for ApiError {
-    fn from(err: sa_token_plugin_actix_web::SaTokenError) -> Self {
-        match err {
-            sa_token_plugin_actix_web::SaTokenError::NotLogin => {
-                ApiError::Unauthorized(err.message())
-            }
-            sa_token_plugin_actix_web::SaTokenError::PermissionDenied
-            | sa_token_plugin_actix_web::SaTokenError::PermissionDeniedDetail(_)
-            | sa_token_plugin_actix_web::SaTokenError::RoleDenied(_) => {
-                ApiError::Forbidden(err.message())
-            }
-            _ => ApiError::InternalError(format!("Authentication error: {}", err)),
-        }
+impl From<SaTokenError> for ApiError {
+    fn from(err: SaTokenError) -> Self {
+        ApiError::Auth(err)
     }
 }
 
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ApiError::Unauthorized(msg) => write!(f, "Unauthorized: {}", msg),
-            ApiError::Forbidden(msg) => write!(f, "Forbidden: {}", msg),
-            ApiError::BadRequest(msg) => write!(f, "Bad Request: {}", msg),
-            ApiError::InternalError(msg) => write!(f, "Internal Error: {}", msg),
+            ApiError::Auth(err) => write!(f, "{err}"),
+            ApiError::InvalidCredentials => {
+                write!(f, "用户名或密码错误 | Invalid username or password")
+            }
+            ApiError::InternalError(msg) => write!(f, "{msg}"),
         }
     }
 }
@@ -132,27 +125,21 @@ impl std::fmt::Display for ApiError {
 impl ResponseError for ApiError {
     fn status_code(&self) -> StatusCode {
         match self {
-            ApiError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
-            ApiError::Forbidden(_) => StatusCode::FORBIDDEN,
-            ApiError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            ApiError::Auth(err) => sa_token_error_response(err).status(),
+            ApiError::InvalidCredentials => StatusCode::UNAUTHORIZED,
             ApiError::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
-    
+
     fn error_response(&self) -> HttpResponse {
-        let (status, code, message) = match self {
-            ApiError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, 401, msg),
-            ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, 403, msg),
-            ApiError::BadRequest(msg) => (StatusCode::BAD_REQUEST, 400, msg),
-            ApiError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, 500, msg),
-        };
-        
-        HttpResponse::build(status)
-            .json(serde_json::json!({
-                "code": code,
-                "message": message,
-                "data": serde_json::Value::Null,
-            }))
+        if let ApiError::Auth(err) = self {
+            return sa_token_error_response(err);
+        }
+        let status = self.status_code();
+        HttpResponse::build(status).json(ApiResponse::<()>::error(
+            i32::from(status.as_u16()),
+            self.to_string(),
+        ))
     }
 }
 
@@ -169,20 +156,18 @@ pub async fn login(
         "user" if req.password == "user123" => "user",
         "guest" if req.password == "guest123" => "guest",
         _ => {
-            return Err(ApiError::Unauthorized("用户名或密码错误 / Invalid username or password".to_string()));
+            return Err(ApiError::InvalidCredentials);
         }
     };
     
     // 生成token - 使用 StpUtil
     // Generate token - using StpUtil
-    let token = StpUtil::login(user_id)
-        .await
-        .map_err(|e| ApiError::InternalError(format!("登录失败 / Login failed: {}", e)))?;
+    let token = StpUtil::login(user_id).await?;
 
     // 获取用户权限和角色（使用 StpUtil）
     // Get user permissions and roles (using StpUtil)
-    let permissions = sa_token_plugin_actix_web::StpUtil::get_permissions(user_id).await;
-    let roles = sa_token_plugin_actix_web::StpUtil::get_roles(user_id).await;
+    let permissions = StpUtil::get_permissions(user_id).await;
+    let roles = StpUtil::get_roles(user_id).await;
     
     tracing::info!(
         "✅ 用户 {} 登录成功，权限: {:?}, 角色: {:?}", 

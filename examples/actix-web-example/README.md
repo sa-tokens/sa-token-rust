@@ -75,34 +75,40 @@ cd examples/actix-web-example
 ## 初始化方式
 
 ```rust
-// 初始化 Sa-Token
-let sa_token_manager = conf::init_sa_token(None)
-    .await
-    .expect("Sa-Token 初始化失败");
+// 创建状态，StpUtil 随之可用。要放在 HttpServer::new 的闭包外
+let sa_token_state = conf::init_sa_token().await?;
 
-// 创建 Sa-Token 状态
-let sa_token_state = web::Data::new(SaTokenState {
-    manager: sa_token_manager,
-});
-
-// 注册 Sa-Token 中间件
-App::new()
-    .wrap(Logger::default())
-    .app_data(sa_token_state.clone()) // 注入 Sa-Token 到应用状态
-    .wrap(SaTokenMiddleware::new(sa_token_state.clone()))
+HttpServer::new(move || {
+    App::new()
+        .wrap(SaTokenMiddleware::with_path_auth(
+            sa_token_state.clone(),
+            PathAuthConfig::new()
+                .include(vec!["/**".into()])
+                .exclude(vec!["/api/login".into(), "/api/health".into()]),
+        ))
+        .route("/api/login", web::post().to(login))
+})
 ```
 
 ## Redis 配置
 
-如果需要使用 Redis 存储，可以提供 Redis 配置：
+启用 `redis` feature 后使用 Redis，地址取自环境变量 `REDIS_URL`，默认 `redis://127.0.0.1:6379/0`：
 
-```rust
-let redis_config = RedisConfig {
-    url: "redis://127.0.0.1:6379".to_string(),
-    prefix: Some("sa_token:".to_string()),
-};
-
-let sa_token_manager = conf::init_sa_token(Some(&redis_config))
-    .await
-    .expect("Sa-Token 初始化失败");
+```bash
+REDIS_URL=redis://:your-password@127.0.0.1:6379/0 cargo run --features redis
 ```
+
+## 错误响应
+
+未登录 401，权限或角色不足 403，需要二级认证 428，存储故障 503，见 `src/auth.rs` 中的 `ApiError`。
+
+## English
+
+A complete Actix-web application using sa-token-rust: login, permissions, roles, path rules and the
+`#[sa_check_*]` macros. Run it with `cargo run` (in-memory storage) or
+`cargo run --features redis` (Redis at `REDIS_URL`); it listens on port 3000. The accounts are
+`admin/admin123`, `user/user123` and `guest/guest123`.
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

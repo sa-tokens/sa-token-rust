@@ -1,11 +1,11 @@
-//! 识别 0.2 写入的登录，并在读取时迁移。0.4 之后删除。
+//! 识别旧版本写入的登录，并在读取时迁移。
 //!
 //! 踢账号的顺序是「写截止时间 → 登记旧索引中的登录 → 标记账号记录」；迁移单个登录的
 //! 顺序是「登记 → 检查截止时间 → CAS 补上新字段」。无论怎样交错，旧登录要么被截止时间
 //! 拦下，要么已登记而被标记，不会漏掉。截止时间也覆盖了旧索引里已经丢失的 token，因此
 //! 不需要扫描全库。
 //!
-//! Recognises logins written by 0.2 and migrates them on read. To be removed after 0.4.
+//! Recognises logins written by older versions and migrates them on read.
 //! An account-wide revocation writes a cut-off, registers what the old index lists, then
 //! marks the account record; migrating one login registers it, checks the cut-off, then
 //! CASes in the new fields. In every interleaving a legacy login is stopped by the cut-off
@@ -40,8 +40,8 @@ impl SessionLifecycle {
                 .contains(Capabilities::LIST)
     }
 
-    /// 0.2 踢人或顶号后删除 token，只在反向映射里留下标记；据此报告原因。
-    /// 0.2 deletes a kicked or replaced token and leaves a marker in the reverse mapping;
+    /// 旧版本踢人或顶号后删除 token，只在反向映射里留下标记；据此报告原因。
+    /// Older versions delete a kicked or replaced token and leave a marker in the reverse mapping;
     /// report the reason from it.
     pub(super) async fn check_offline_marker(&self, token: &str) -> SaTokenResult<()> {
         if !self.config.session.migrate_legacy_logins {
@@ -55,7 +55,7 @@ impl SessionLifecycle {
         }
     }
 
-    /// 登记一个 0.2 写入的 token，并补上新字段 | Register a token written by 0.2
+    /// 登记一个旧版本写入的 token，并补上新字段 | Register a token written by an older version
     pub(super) async fn adopt(&self, live: LiveToken) -> SaTokenResult<LiveToken> {
         if !self.config.session.migrate_legacy_logins {
             return Err(SaTokenError::TokenNotFound);
@@ -117,8 +117,8 @@ impl SessionLifecycle {
         }
     }
 
-    /// 登记一条 0.2 写入的 refresh 记录，返回它所属的账号和登录标识。
-    /// Register a refresh record written by 0.2 and return its account and login id.
+    /// 登记一条旧版本写入的 refresh 记录，返回它所属的账号和登录标识。
+    /// Register a refresh record written by an older version and return its account and login id.
     pub(super) async fn adopt_refresh(
         &self,
         refresh_token: &str,

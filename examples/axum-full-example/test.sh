@@ -137,6 +137,6 @@ echo ""
 echo "权限标识写入说明："
 echo "1. 启动时初始化：在 init_test_permissions() 函数中"
 echo "2. 通过 API 动态添加：使用 /api/permission/add 接口"
-echo "3. 从数据库加载：在 PermissionService::load_from_database() 中实现"
+echo "3. 从数据库加载：实现 StpInterface，见 src/permission.rs（DEMO_STP_INTERFACE=1 cargo run 启用）"
 echo ""
 

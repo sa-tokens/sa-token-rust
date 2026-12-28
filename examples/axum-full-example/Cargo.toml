@@ -1,19 +1,17 @@
 [package]
 name = "axum-full-example"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.101.0"
 publish = false
 
 [dependencies]
 # sa-token 插件（包含所有依赖）
-sa-token-plugin-axum = { path = "../../sa-token-plugin-axum" }
+sa-token-plugin-axum = { version = "0.2.1", path = "../../sa-token-plugin-axum" }
 
 # Web 框架
 axum = "0.8.7"
 tokio = { version = "1", features = ["full"] }
-tower = "0.4"
-tower-http = { version = "0.5", features = ["trace"] }
 
 # 序列化
 serde = { version = "1.0", features = ["derive"] }
@@ -25,6 +23,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # 其他
 anyhow = "1.0"
+async-trait = "0.1"
 
 [lints.rust]
 unsafe_code = "forbid"

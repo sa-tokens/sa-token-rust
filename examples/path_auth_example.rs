@@ -25,6 +25,7 @@ use sa_token_core::{
     SaTokenConfig, StpUtil,
     router::{PathAuthConfig, match_path, need_auth, run_auth_flow},
 };
+use sa_token_macro::sa_ignore;
 use sa_token_storage_memory::MemoryStorage;
 
 /// 简易请求桩，模拟 Header / Cookie / Query | Minimal `SaRequest` stub
@@ -44,6 +45,13 @@ impl DemoRequest {
             params: HashMap::new(),
             path: path.to_string(),
             method: "GET".to_string(),
+        }
+    }
+
+    fn post(path: &str) -> Self {
+        Self {
+            method: "POST".to_string(),
+            ..Self::get(path)
         }
     }
 
@@ -75,6 +83,13 @@ impl SaRequest for DemoRequest {
     }
 }
 
+/// 路由免登录：写完整的路由路径，只放行 POST
+/// Exempt a route: give the full route path; only POST is exempt
+#[sa_ignore("/api/{id}/user/login", method = "POST")]
+async fn tenant_login() -> &'static str {
+    "ok"
+}
+
 fn print_section(title: &str) {
     println!("\n{}", "=".repeat(60));
     println!("{title}");
@@ -96,6 +111,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("/api/user", "/api/*", true),
         ("/page.html", "*.html", true),
         ("/health", "/**", true),
+        // 中间的 `**` 代表任意多段 | `**` in the middle stands for any number of segments
+        ("/api/1/user/login", "/api/**/user/**", true),
+        ("/user/42", "/user/{id}", true),
+        ("/user/42/edit", "/user/{id}", false),
+        ("/places", "/pl*", true),
     ];
     for (path, pattern, expect) in cases {
         let hit = match_path(path, pattern);
@@ -174,6 +194,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         flow_optional.should_reject(),
         flow_optional.login_id
     );
+
+    // ------------------------------------------------------------------
+    // 4. #[sa_ignore]：在处理函数上声明免登录 | Exempt a route on its handler
+    // ------------------------------------------------------------------
+    print_section("4. #[sa_ignore]");
+
+    println!("  handler returns {:?}", tenant_login().await);
+    for (request, rejected) in [
+        (DemoRequest::post("/api/1/user/login"), false),
+        (DemoRequest::get("/api/1/user/login"), true),
+    ] {
+        let flow = run_auth_flow(&request, &manager, Some(&path_cfg)).await;
+        println!(
+            "  {} {}: should_reject={}",
+            request.method,
+            request.path,
+            flow.should_reject()
+        );
+        assert_eq!(flow.should_reject(), rejected);
+    }
 
     println!("\nDone. Tip: in Axum use SaTokenLayer::with_path_auth(state, path_cfg).");
     Ok(())

@@ -1,30 +1,29 @@
 # sa-token-adapter
 
-Adapter layer for sa-token-rust framework integration.
+sa-token-rust 的适配层：定义存储后端（`SaStorage`）、HTTP 请求与响应（`SaRequest`、`SaResponse`）和
+序列化器（`SaSerializer`）的 trait。只有接入新的数据库或 Web 框架时才需要直接使用它。
 
-## Features
+The adapter layer of sa-token-rust. It defines the traits for storage backends (`SaStorage`), HTTP
+requests and responses (`SaRequest`, `SaResponse`) and serializers (`SaSerializer`). You only need
+it directly to plug in another database or web framework.
 
-- 🔌 **Storage Interface**: Abstract storage operations
-- 🌐 **Request/Response Abstraction**: Framework-agnostic interfaces
-- 🎯 **Trait-based Design**: Easy to implement custom adapters
-
-## Installation
+## 安装 | Installation
 
 ```toml
 [dependencies]
-sa-token-adapter = "0.2.0"
+sa-token-adapter = "0.2.1"
 async-trait = "0.1"
 ```
 
-## Traits
+## 接入存储 | Implementing a storage
 
-### SaStorage
+必需的方法有 7 个，其余都有默认实现；列表和扫描能力通过 `capabilities()` 声明。
 
-Storage interface for tokens and sessions. Prefer calling through `SaTokenDao` in application code — do not bypass Dao in services.
+Seven methods are required and the rest have defaults. Declare lists and scans in `capabilities()`.
 
-```rust
+```rust,ignore
 #[async_trait]
-pub trait SaStorage: Send + Sync {
+impl SaStorage for MyStorage {
     async fn get(&self, key: &str) -> StorageResult<Option<String>>;
     async fn set(&self, key: &str, value: &str, expiry: Expiry) -> StorageResult<()>;
     async fn delete(&self, key: &str) -> StorageResult<bool>;
@@ -33,38 +32,56 @@ pub trait SaStorage: Send + Sync {
         -> StorageResult<bool>;
     async fn expire(&self, key: &str, expiry: Expiry) -> StorageResult<bool>;
     async fn ttl(&self, key: &str) -> StorageResult<Option<Duration>>;
-    // Everything else has a default; lists and scans are declared via `capabilities()`
 }
 ```
 
-### SaRequest / SaResponse
+`take` 和 `swap` 必须是原子操作。完成后用
+[`sa-token-storage-testkit`](https://github.com/sa-tokens/sa-token-rust/tree/main/sa-token-storage-testkit) 验证，规则见
+[存储指南](https://github.com/sa-tokens/sa-token-rust/blob/main/doc/zh/guide/storage.md)，完整示例见 [`examples/sqlite-storage`](https://github.com/sa-tokens/sa-token-rust/tree/main/examples/sqlite-storage)。
 
-HTTP request/response abstraction:
+`take` and `swap` must be atomic. Verify the result with
+[`sa-token-storage-testkit`](https://github.com/sa-tokens/sa-token-rust/tree/main/sa-token-storage-testkit); the rules are in the
+[storage guide](https://github.com/sa-tokens/sa-token-rust/blob/main/doc/guide/storage.md) and [`examples/sqlite-storage`](https://github.com/sa-tokens/sa-token-rust/tree/main/examples/sqlite-storage)
+is a complete example.
+
+## 接入 Web 框架 | Implementing a request
 
 ```rust
-pub trait SaRequest {
-    fn get_header(&self, name: &str) -> Option<String>;
-    fn get_cookie(&self, name: &str) -> Option<String>;
-    fn get_param(&self, name: &str) -> Option<String>;
+use std::collections::HashMap;
+use sa_token_adapter::{context::SaRequest, utils::parse_cookies};
+
+struct MyRequest {
+    headers: HashMap<String, String>,
+    path: String,
+    method: String,
 }
 
-pub trait SaResponse {
-    fn set_header(&mut self, name: &str, value: &str);
-    fn set_cookie(&mut self, cookie: SaCookie);
-    fn set_status(&mut self, status: u16);
+impl SaRequest for MyRequest {
+    fn get_header(&self, name: &str) -> Option<String> {
+        self.headers.get(name).cloned()
+    }
+    fn get_cookie(&self, name: &str) -> Option<String> {
+        parse_cookies(&self.get_header("cookie")?).get(name).cloned()
+    }
+    fn get_param(&self, _name: &str) -> Option<String> {
+        None
+    }
+    fn get_path(&self) -> String {
+        self.path.clone()
+    }
+    fn get_method(&self) -> String {
+        self.method.clone()
+    }
 }
 ```
 
-## Implementing Custom Storage
+详见[适配器指南](https://github.com/sa-tokens/sa-token-rust/blob/main/doc/zh/guide/adapter.md)。
+See the [adapter guide](https://github.com/sa-tokens/sa-token-rust/blob/main/doc/guide/adapter.md) for details.
 
-Implement the seven required methods, declare optional features in `capabilities()`, and verify the result with [`sa-token-storage-testkit`](../sa-token-storage-testkit). The rules are in the `SaStorage` docs and the [storage guide](../doc/guide/storage.md).
+## 许可证 | License
 
-## Author
+MIT OR Apache-2.0
 
-**金书记**
+---
 
-## License
-
-Licensed under either of:
-- Apache License, Version 2.0
-- MIT License
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

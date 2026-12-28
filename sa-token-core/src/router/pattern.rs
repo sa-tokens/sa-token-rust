@@ -128,6 +128,16 @@ pub(super) fn is_catch_all(segment: &str) -> bool {
     segment.starts_with("{*") || segment.ends_with("..>") || segment.ends_with(":.*}")
 }
 
+/// 可以匹配零段的写法。`{tail:.*}` 的正则能匹配空串，若要求至少一段，`/files/` 会漏掉鉴权。
+/// Spellings that may match nothing. The regex in `{tail:.*}` accepts an empty string;
+/// demanding a segment would leave `/files/` unprotected.
+fn matches_empty(segment: &str) -> bool {
+    segment == "**"
+        || segment.starts_with("{**")
+        || segment.ends_with("..>")
+        || segment.ends_with(":.*}")
+}
+
 fn has_wildcard(pattern: &str) -> bool {
     pattern.contains(['*', '{', '}', '<']) || pattern.contains("/:")
 }
@@ -173,7 +183,7 @@ pub(super) fn split_template(path: &str) -> impl Iterator<Item = &str> {
 fn parse_segments(pattern: &str) -> Box<[Segment]> {
     let mut segments = Vec::new();
     for segment in split_template(pattern) {
-        if segment == "**" || segment.starts_with("{**") || segment.ends_with("..>") {
+        if matches_empty(segment) {
             segments.push(Segment::Many);
         } else if is_param(segment) && !segment.contains("}{") {
             segments.push(Segment::One);
@@ -335,9 +345,11 @@ mod tests {
             assert!(!matches(pattern, "/user/"), "{pattern}");
             assert!(!matches(pattern, "/user"), "{pattern}");
         }
-        for pattern in ["/f/{*path}", "/f/{path:.*}"] {
-            assert!(matches(pattern, "/f/a/b"), "{pattern}");
-            assert!(!matches(pattern, "/f"), "{pattern}");
+        assert!(matches("/f/{*path}", "/f/a/b"));
+        assert!(!matches("/f/{*path}", "/f"));
+        // 正则 `.*` 也匹配空的末段 | The regex `.*` accepts an empty tail too
+        for path in ["/f/a/b", "/f/", "/f"] {
+            assert!(matches("/f/{path:.*}", path), "{path}");
         }
         assert!(matches("/f/<path..>", "/f/a/b"));
         assert!(matches("/f/{id}.json", "/f/12.json"));

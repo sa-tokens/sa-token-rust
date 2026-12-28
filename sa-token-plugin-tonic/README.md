@@ -1,7 +1,5 @@
 # sa-token-plugin-tonic
 
-中文 | English
-
 Tonic gRPC 框架集成插件 | Tonic gRPC framework integration plugin
 
 ---
@@ -16,11 +14,11 @@ English: This plugin provides authentication and authorization support for gRPC 
 
 ## 功能特性 | Features
 
-- **Tower 鉴权层 | Tower Auth Layer**: 推荐方式，支持异步 `run_auth_flow` + `PathAuthConfig` per-RPC 路径级控制
-- **gRPC 拦截器 | gRPC Interceptors**: 备选方式，`block_in_place` 同步执行鉴权
-- **PathAuthConfig**: Ant 风格路径规则，区分公开 / 受保护 RPC
-- **类型化 Extension**: `SaTokenLoginId` / `SaTokenBearerToken`，杜绝裸 `String` 歧义
-- **权限检查 | Permission Checking**: 内置角色和权限验证辅助函数
+- **Tower 鉴权层 | Tower Auth Layer**: 推荐方式，按 RPC 路径控制，处理函数可用 `StpUtil` 和宏 | Rules per RPC path; handlers can use `StpUtil` and the macros
+- **gRPC 拦截器 | gRPC Interceptors**: 不能使用 Tower 层时的备选 | For cases where a Tower layer cannot be used
+- **PathAuthConfig**: Ant 风格路径规则，区分公开与受保护的 RPC | Ant-style rules that tell public RPCs from protected ones
+- **类型化 Extension**: `SaTokenLoginId` / `SaTokenBearerToken`
+- **权限检查 | Permission Checking**: `check_permission` / `check_role`
 
 ---
 
@@ -73,9 +71,10 @@ let path_config = PathAuthConfig::new()
     ]);
 ```
 
-gRPC URI path 格式为 `/<package>.<Service>/<Method>`。
+gRPC 的路径格式为 `/<package>.<Service>/<Method>`。
+A gRPC path has the form `/<package>.<Service>/<Method>`.
 
-### 3. 创建 Tower Layer 并启动 Server
+### 3. 创建 Tower Layer 并启动 Server | Create the Tower layer and start the server
 
 ```rust
 use sa_token_plugin_tonic::SaTokenGrpcLayer;
@@ -89,7 +88,7 @@ tonic::transport::Server::builder()
     .await?;
 ```
 
-### 4. 在 Handler 中获取登录 ID
+### 4. 在 Handler 中获取登录 ID | Get the login ID in a handler
 
 ```rust
 use sa_token_plugin_tonic::get_login_id_from_request;
@@ -129,7 +128,7 @@ async fn admin_endpoint(request: Request<()>) -> Result<Response<()>, Status> {
 
 ---
 
-## 备选方式：GrpcServerInterceptor
+## 备选方式 | Alternative: GrpcServerInterceptor
 
 ```rust
 use sa_token_plugin_tonic::{GrpcServerInterceptor, PathAuthConfig};
@@ -143,6 +142,7 @@ let service = AuthServiceServer::with_interceptor(
 ```
 
 注意：Interceptor 内部使用 `block_in_place` 执行异步校验，需要 tokio 多线程 runtime。
+The interceptor authenticates with `block_in_place` and needs the multi-threaded tokio runtime.
 
 ---
 
@@ -155,8 +155,8 @@ English: APISIX forwards client gRPC metadata as-is to the backend. The plugin r
 ### 客户端请求示例 | Client Request Example
 
 ```bash
-# 方式1: satoken header
-grpcurl -H "satoken: Bearer your-token-here" \
+# 方式1: sa-token header
+grpcurl -H "sa-token: Bearer your-token-here" \
        -plaintext localhost:50051 auth.AuthService/GetUserInfo
 
 # 方式2: authorization header
@@ -170,9 +170,8 @@ grpcurl -H "authorization: Bearer your-token-here" \
 
 | 优先级 Priority | Header 名称 Header Name | 支持格式 Supported Format |
 |----------------|------------------------|--------------------------|
-| 1 | `satoken` (默认/default) | `Bearer xxx` 或 or 直接 `xxx` |
+| 1 | `sa-token` (默认/default，由 `token_name` 决定 | set by `token_name`) | `Bearer xxx` 或 or 直接 `xxx` |
 | 2 | `authorization` | `Bearer xxx` |
-| 3 | `Authorization` | `Bearer xxx` |
 
 ---
 
@@ -194,8 +193,10 @@ grpcurl -H "authorization: Bearer your-token-here" \
 Behind `SaTokenGrpcLayer`, handlers can use `StpUtil::*_current` and the `#[sa_check_*]` macros.
 `GrpcServerInterceptor` only fills the request extensions and provides no context.
 
----
-
 ## 许可证 | License
 
 MIT OR Apache-2.0
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

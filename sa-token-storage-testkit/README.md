@@ -22,6 +22,10 @@ Every rule becomes its own `#[test]`. List and scan rules are only checked when 
 
 `FaultStorage` wraps any storage and can pause an operation, fail it, or lose its reply after it ran, which reproduces concurrency problems deterministically.
 
-## License
+## 许可证 | License
 
 MIT OR Apache-2.0
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

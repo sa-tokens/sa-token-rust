@@ -123,10 +123,10 @@ StpUtil::check_http_basic("sa-token", "admin:secret")?;
 
 ```rust
 #[sa_check_http_basic("admin:secret")]
-async fn admin_only() { /* ... */ }
+async fn admin_only() -> Result<(), SaTokenError> { Ok(()) }
 
 #[sa_check_http_basic(account = "admin:secret", realm = "sa-token")]
-async fn with_realm() { /* ... */ }
+async fn with_realm() -> Result<(), SaTokenError> { Ok(()) }
 ```
 
 ## 相关链接

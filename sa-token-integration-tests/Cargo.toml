@@ -12,17 +12,17 @@ http = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }
-sa-token-core = { path = "../sa-token-core" }
-sa-token-adapter = { path = "../sa-token-adapter" }
-sa-token-oauth2 = { path = "../sa-token-oauth2" }
-sa-token-sso = { path = "../sa-token-sso" }
-sa-token-online = { path = "../sa-token-online" }
-sa-token-storage-testkit = { path = "../sa-token-storage-testkit" }
-sa-token-storage-memory = { path = "../sa-token-storage-memory" }
-sa-token-storage-redis = { path = "../sa-token-storage-redis" }
-sa-token-plugin-axum = { path = "../sa-token-plugin-axum", features = ["memory"] }
-sa-token-plugin-actix-web = { path = "../sa-token-plugin-actix-web", features = ["memory"] }
-sa-token-plugin-tonic = { path = "../sa-token-plugin-tonic", features = ["memory"] }
+sa-token-core = { version = "0.2.1", path = "../sa-token-core" }
+sa-token-adapter = { version = "0.2.1", path = "../sa-token-adapter" }
+sa-token-oauth2 = { version = "0.2.1", path = "../sa-token-oauth2" }
+sa-token-sso = { version = "0.2.1", path = "../sa-token-sso" }
+sa-token-online = { version = "0.2.1", path = "../sa-token-online" }
+sa-token-storage-testkit = { version = "0.2.1", path = "../sa-token-storage-testkit" }
+sa-token-storage-memory = { version = "0.2.1", path = "../sa-token-storage-memory" }
+sa-token-storage-redis = { version = "0.2.1", path = "../sa-token-storage-redis" }
+sa-token-plugin-axum = { version = "0.2.1", path = "../sa-token-plugin-axum", features = ["memory"] }
+sa-token-plugin-actix-web = { version = "0.2.1", path = "../sa-token-plugin-actix-web", features = ["memory"] }
+sa-token-plugin-tonic = { version = "0.2.1", path = "../sa-token-plugin-tonic", features = ["memory"] }
 
 axum-08 = { package = "axum", version = "0.8", default-features = false, features = ["json"] }
 tower-08 = { package = "tower", version = "0.5" }
@@ -33,13 +33,13 @@ tonic = { version = "0.12" }
 [dev-dependencies]
 serial_test = "3"
 futures = "0.3"
-sa-token-plugin-ntex = { path = "../sa-token-plugin-ntex" }
-sa-token-plugin-poem = { path = "../sa-token-plugin-poem" }
-sa-token-plugin-salvo = { path = "../sa-token-plugin-salvo" }
-sa-token-plugin-tide = { path = "../sa-token-plugin-tide" }
-sa-token-plugin-gotham = { path = "../sa-token-plugin-gotham" }
-sa-token-plugin-rocket = { path = "../sa-token-plugin-rocket" }
-sa-token-plugin-warp = { path = "../sa-token-plugin-warp" }
+sa-token-plugin-ntex = { version = "0.2.1", path = "../sa-token-plugin-ntex" }
+sa-token-plugin-poem = { version = "0.2.1", path = "../sa-token-plugin-poem" }
+sa-token-plugin-salvo = { version = "0.2.1", path = "../sa-token-plugin-salvo" }
+sa-token-plugin-tide = { version = "0.2.1", path = "../sa-token-plugin-tide" }
+sa-token-plugin-gotham = { version = "0.2.1", path = "../sa-token-plugin-gotham" }
+sa-token-plugin-rocket = { version = "0.2.1", path = "../sa-token-plugin-rocket" }
+sa-token-plugin-warp = { version = "0.2.1", path = "../sa-token-plugin-warp" }
 ntex = { version = "2.18.0", features = ["tokio"] }
 poem = { version = "3", default-features = false, features = ["server"] }
 salvo = { version = "0.79", features = ["test"] }

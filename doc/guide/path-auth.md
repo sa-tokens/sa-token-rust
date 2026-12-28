@@ -50,7 +50,7 @@ The request path is normalised before matching: percent-encoding is decoded, rep
 - Matching `include` with **either** the raw or the normalised path requires auth; `exclude` only applies when **both** match.
 - Paths with invalid encoding, `.` / `..` segments, or `/` or `\` hidden behind encoding require auth whenever `include` is configured.
 
-::: warning Behaviour change in 0.2.2
+::: warning Behaviour change in 0.2.1
 `/api/**` used to match by string prefix and also covered `/apixyz` and `/api-admin`. If you relied on that to protect such paths, they are **no longer protected** after upgrading: add them to `include`. Conversely, `exclude("/public/**")` no longer lets `/public-admin` through.
 :::
 

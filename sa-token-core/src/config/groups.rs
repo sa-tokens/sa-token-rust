@@ -44,7 +44,8 @@ pub struct TokenConfig {
     /// 语义（三段）：
     /// - `< 0`（如 `-1`）：不启用阈值，每次读取都续签 —— 兼容 0.1.x 旧行为
     /// - `== 0`（默认）：自动。剩余寿命少于一个完整窗口（`active_timeout`，否则 `timeout`）就
-    ///   续签，写入至多每分钟一次；只要闲置不满一个窗口就不会掉线
+    ///   续签，写入至多每分钟一次；只要闲置不满一个窗口就不会掉线。没有闲置上限时，登录时指定
+    ///   了较短有效期的 token 只按自己的时长顺延，不会放宽到 `timeout`
     /// - `> 0`：剩余时间 `<=` 阈值时才续签。只有恰好在到期前这段时间内有请求才会续上，
     ///   访问间隔大于阈值的用户会在活跃期间掉线
     ///
@@ -55,7 +56,8 @@ pub struct TokenConfig {
     /// - `< 0`: threshold disabled, renew on every read (0.1.x behaviour)
     /// - `== 0` (default): automatic. Renews once less than a full window is left
     ///   (`active_timeout`, else `timeout`), writing at most once a minute; a token idle for
-    ///   less than a window stays valid
+    ///   less than a window stays valid. Without an idle limit, a token given a shorter
+    ///   lifetime at login slides by that lifetime and is never widened to `timeout`
     /// - `> 0`: renew when remaining lifetime `<=` threshold. This needs a request in exactly
     ///   that last stretch; users who pause for longer than the threshold are logged out even
     ///   though they are active
@@ -143,8 +145,8 @@ pub struct SessionConfig {
     /// Non-concurrent replace policy: kick the old device or reject the new login
     pub replaced_login_exit_mode: ReplacedLoginExitMode,
 
-    /// Replace scope on non-concurrent login (already enforced in `AuthService`).
-    /// 非并发顶号范围（AuthService 已落地）。
+    /// Replace scope on non-concurrent login (enforced when a login is issued).
+    /// 非并发顶号范围（签发登录时执行）。
     pub replaced_range: ReplacedRange,
 
     /// Default logout range: current token or entire account.
@@ -176,9 +178,9 @@ pub struct SessionConfig {
     /// revokes the login.
     pub rotate_refresh_token: bool,
 
-    /// 是否识别 0.2 写入的登录并在读取时迁移。全部迁移完成后可关闭，省去每次登录的
+    /// 是否识别旧版本写入的登录并在读取时迁移。全部迁移完成后可关闭，省去每次登录的
     /// 一次额外读取。
-    /// Recognise logins written by 0.2 and migrate them on read. Once all have migrated,
+    /// Recognise logins written by older versions and migrate them on read. Once all have migrated,
     /// turning this off saves one read per login.
     pub migrate_legacy_logins: bool,
 }

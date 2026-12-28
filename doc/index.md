@@ -10,13 +10,13 @@ It targets Web and gRPC: the same `StpUtil` / `SaTokenState` model works across 
 
 ## What you can do
 
-Login, logout, kick-out, and replace flows are orchestrated by `AuthService`. Application code usually calls the static façade: `StpUtil::login`, `logout`, `kick_out`. Example: `let token = StpUtil::login("10001").await?;`
+Login, logout, kick-out, and replace flows are orchestrated by `SaTokenManager`. Application code usually calls the static façade: `StpUtil::login`, `logout`, `kick_out`. Example: `let token = StpUtil::login("10001").await?;`
 
 Permissions and roles go through `AuthzService`. Use `has_permission` / `check_role` in code, or attach macros such as `#[sa_check_permission("user:add")]`. Wildcard vs exact matching is covered in [Permissions and macros](/guide/permission-matching.md).
 
 Path-level middleware auth uses `PathAuthConfig`. List public routes in `exclude`, or use `#[sa_ignore("/full/route/path")]`. See [Path auth](/guide/path-auth.md).
 
-Memory, Redis, and Database backends go through `SaTokenDao`. Switch backends with plugin Cargo features; key layout is owned by `SaKeys`. Payload encoding defaults to JSON via pluggable `SaSerializer` / `SharedSerializer` (optional `fory` binary — see [Storage](/guide/storage.md)). Token read/write goes through core `token_io` (`read_token` / `write_token_cookie`), shared by all framework adapters.
+The Memory and Redis backends go through `SaTokenDao`. Switch backends with plugin Cargo features; key layout is owned by `SaKeys`. Payload encoding defaults to JSON via pluggable `SaSerializer` / `SharedSerializer` (optional `fory` binary — see [Storage](/guide/storage.md)). Token read/write goes through core `token_io` (`read_token` / `write_token_cookie`), shared by all framework adapters.
 
 JWT, nonce, refresh tokens, OAuth2 (with PKCE), SSO, WebSocket auth, online presence, distributed sessions, and the event bus each have dedicated guides.
 
@@ -26,11 +26,14 @@ Multi-account isolation uses `login_type`, for example admin vs user. Prefer `St
 
 ```text
 sa-token-rust/
-├── sa-token-core/           # Dao, keys, service, token_io, oauth2/, sso/, StpUtil, SaLogic
+├── sa-token-core/           # SaTokenManager, StpUtil, SaLogic, login state, path rules, token_io
+├── sa-token-oauth2/         # OAuth2 authorization server (optional)
+├── sa-token-sso/            # Single sign-on (optional)
+├── sa-token-online/         # Online users, WebSocket auth, distributed sessions (optional)
 ├── sa-token-adapter/        # SaStorage, SaSerializer, SaRequest / SaResponse, scan
 ├── sa-token-macro/          # Procedural macros
 ├── sa-token-plugin-common/  # SaTokenState, rejection helpers (re-exported by plugins)
-├── sa-token-storage-*/      # memory / redis / database
+├── sa-token-storage-*/      # memory / redis / database (experimental) / testkit
 ├── sa-token-plugin-*/       # axum, actix-web, poem, rocket, warp, salvo, tide, gotham, ntex, tonic
 └── doc/                     # This site (VitePress)
 ```

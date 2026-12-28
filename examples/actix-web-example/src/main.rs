@@ -34,29 +34,13 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("🚀 启动 sa-token-rust Actix-web 完整示例");
     tracing::info!("🚀 Starting sa-token-rust Actix-web complete example");
 
-    // 1. 初始化 Sa-Token (StpUtil会自动初始化)
-    // 1. Initialize Sa-Token (StpUtil will be automatically initialized)
-    
-    // 配置 Redis 存储
-    // Configure Redis storage
-    let redis_config = conf::RedisConfig {
-        url: "redis://127.0.0.1:6379/0".to_string(),
-        prefix: Some(String::new()),
-    };
+    // 1. 初始化 Sa-Token（StpUtil 会自动初始化）。要在 `HttpServer::new` 的闭包外创建：
+    //    闭包对每个 worker 各执行一次，在里面创建会让内存存储各自独立。
+    // 1. Initialize Sa-Token (StpUtil included). Do it outside the closure of `HttpServer::new`,
+    //    which runs once per worker and would give each its own in-memory storage.
+    let sa_token_state = conf::init_sa_token().await?;
 
-    let sa_token_manager = conf::init_sa_token(Some(&redis_config))
-        .await
-        .expect("Sa-Token initialization failed"); // Sa-Token initialization failed ｜Sa-Token 初始化失败
-
-    // 创建 Sa-Token 状态
-    // Create Sa-Token state
-    let sa_token_state = SaTokenState {
-        manager: sa_token_manager.clone(),
-    };
-
-    let sa_token_data = web::Data::new(sa_token_state.clone());
-
-    tracing::info!(" Sa-Token initialized successfully"); // Sa-Token initialized successfully | Sa-Token 初始化成功
+    tracing::info!("Sa-Token 初始化成功 | Sa-Token initialized successfully");
 
     // 2. 初始化测试用户的权限和角色（使用 StpUtil）
     // 2. Initialize test user permissions and roles (using StpUtil)
@@ -86,7 +70,6 @@ async fn main() -> anyhow::Result<()> {
             // 注册 sa-token 中间件
             // Register sa-token middleware
             .wrap(Logger::default())
-            .app_data(sa_token_data.clone()) // 注入 Sa-Token 到应用状态 / Inject Sa-Token into application state
             // List anonymous routes in `exclude`, or use #[sa_ignore("/full/route/path")].
             // 匿名路由写进 `exclude`，或用 #[sa_ignore("/完整/路由/路径")]。
             .wrap(SaTokenMiddleware::with_path_auth(
@@ -105,8 +88,6 @@ async fn main() -> anyhow::Result<()> {
             // 公开接口（路径放行靠 PathAuthConfig::exclude）
             // Public endpoints (allowed via PathAuthConfig::exclude)
             .route("/api/login", web::post().to(login))
-            // 都未实现具体逻辑
-            // All endpoints below are commented out (not implemented)
             .route("/", web::get().to(index))
             .route("/api/health", web::get().to(health_check))
 
@@ -231,12 +212,11 @@ async fn health_check() -> web::Json<serde_json::Value> {
     web::Json(serde_json::json!({
         "status": "ok",
         "service": "sa-token-rust",
-        "version": "0.2.0"
+        "version": env!("CARGO_PKG_VERSION")
     }))
 }
 
 async fn register(
-    _state: web::Data<SaTokenState>,
     req: web::Json<RegisterRequest>,
 ) -> Result<web::Json<ApiResponse<String>>, ApiError> {
     // 实际应用中应该存储到数据库
@@ -254,31 +234,11 @@ async fn user_info(
 ) -> Result<web::Json<ApiResponse<UserInfo>>, ApiError> {
     let user_id = login_id.0;
 
-    // 打印 login_id (i64 类型)
-    // Print login_id (i64 type)
-    let token_value = StpUtil::get_token_value();
-
-    match token_value {
-        Ok(token) => {
-            tracing::info!(" token() 返回值: {}", token);
-        }
-        Err(e) => {
-            tracing::warn!("⚠️ token() failed: {}", e);
-        }
-    }
-
-    let long = StpUtil::get_login_id_as_string().await;
-    match long {
-        Ok(id) => {
-            tracing::info!("✅ get_login_id_as_long() 返回值: {}", id);
-            tracing::info!("✅ get_login_id_as_long() returned value: {}", id);
-        }
-        Err(e) => {
-            tracing::warn!("⚠️ get_login_id_as_long() 失败: {}", e);
-            tracing::warn!("⚠️ get_login_id_as_long() failed: {}", e);
-        }
-    }
-
+    // 上下文由中间件建立，处理函数中可以直接读取当前 token
+    // The middleware provides the context, so the handler can read the current token
+    let token = StpUtil::get_token_value()?;
+    let timeout = StpUtil::get_token_timeout(&token).await?;
+    tracing::info!("{user_id}: token 剩余秒数 | seconds left: {timeout:?}");
 
     let info = UserInfo {
         id: user_id.clone(),
@@ -367,8 +327,7 @@ async fn add_permission(
     // 使用 StpUtil 添加权限
     // Use StpUtil to add permission
     StpUtil::add_permission(&req.user_id, req.permission.clone())
-        .await
-        .map_err(|e| ApiError::InternalError(e.to_string()))?;
+        .await?;
 
     tracing::info!("✅ 为用户 {} 添加权限: {}", req.user_id, req.permission);
     Ok(web::Json(ApiResponse::success(format!(
@@ -386,8 +345,7 @@ async fn remove_permission(
     // 使用 StpUtil 移除权限
     // Use StpUtil to remove permission
     StpUtil::remove_permission(&req.user_id, &req.permission)
-        .await
-        .map_err(|e| ApiError::InternalError(e.to_string()))?;
+        .await?;
 
     tracing::info!("✅ 移除用户 {} 的权限: {}", req.user_id, req.permission);
     Ok(web::Json(ApiResponse::success(format!(
@@ -450,9 +408,7 @@ async fn manage_user(
 
 /// StpUtil 功能演示接口（路径已在 PathAuthConfig::exclude 中放行）
 /// StpUtil feature demonstration endpoint (path excluded via PathAuthConfig)
-async fn demo_stp_util_api(
-    _state: web::Data<SaTokenState>, // 使用注入的 Sa-Token 状态 / Using injected Sa-Token state
-) -> Result<web::Json<ApiResponse<String>>, ApiError> {
+async fn demo_stp_util_api() -> Result<web::Json<ApiResponse<String>>, ApiError> {
     tracing::info!("触发 StpUtil 演示...");
     tracing::info!("Triggering StpUtil demo...");
 

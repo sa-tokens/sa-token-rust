@@ -478,3 +478,39 @@ async fn concurrent_logins_are_all_registered() {
         }
     }
 }
+
+/// 登录时指定的较短有效期是有意的限制，自动续期只能按它自己的长度顺延。
+/// A shorter lifetime chosen at login is deliberate; automatic renewal slides it by its own
+/// length only.
+#[tokio::test]
+async fn automatic_renewal_keeps_a_shorter_lifetime() {
+    let mgr = manager(
+        SaTokenConfig::builder()
+            .timeout(2_592_000)
+            .auto_renew(true)
+            .build_config(),
+    )
+    .await;
+    let token = mgr
+        .login_with_options(
+            USER,
+            Some(ADMIN.to_string()),
+            None,
+            None,
+            None,
+            Some(chrono::Utc::now() + chrono::Duration::seconds(3)),
+        )
+        .await
+        .unwrap();
+    let left = async || {
+        let info = mgr.get_token_info(&token).await.unwrap();
+        (info.expire_time.unwrap() - chrono::Utc::now()).num_milliseconds()
+    };
+    // 总时长超过 3 秒，活跃用户不掉线 | Longer than 3 seconds in total; an active user stays
+    for _ in 0..5 {
+        assert!(left().await <= 3000, "the lifetime was extended");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(2400)).await;
+    assert!(!mgr.is_valid(&token).await);
+}

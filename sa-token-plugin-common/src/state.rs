@@ -141,7 +141,7 @@ impl SaTokenStateBuilder {
 
     /// 见 | See [`SaTokenConfigBuilder::context_auto_create`]
     #[deprecated(
-        since = "0.3.0",
+        since = "0.2.1",
         note = "no effect; contexts are created by the middleware"
     )]
     #[must_use]

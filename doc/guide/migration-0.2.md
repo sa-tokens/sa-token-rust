@@ -1,13 +1,13 @@
-# Migrate to 0.2.0
+# Migrate to 0.2
 
 [中文](/zh/guide/migration-0.2.md)
 
-Use this page when upgrading from 0.1.x to 0.2.0. The full bilingual document also lives at the repository root: [MIGRATION_0.2.md](https://github.com/sa-tokens/sa-token-rust/blob/main/MIGRATION_0.2.md).
+Use this page when upgrading from 0.1.x to 0.2.0.
 
 Design is inspired by Dromara sa-token; this tree is an independent implementation (MIT OR Apache-2.0). See `NOTICE`.
 
-::: tip Upgrading to 0.3
-The changes from 0.2 to 0.3 are listed in [MIGRATION_0.2.md](https://github.com/sa-tokens/sa-token-rust/blob/main/MIGRATION_0.2.md). Existing logins stay valid.
+::: tip Upgrading from 0.2.0 to 0.2.1
+The main changes are listed in the [version history](https://github.com/sa-tokens/sa-token-rust/blob/main/README.md#-version-history). Existing logins stay valid.
 :::
 
 ## Behaviour that can silently change production
@@ -34,11 +34,11 @@ SaTokenConfig::builder()
 
 ### `#[sa_ignore]` does not skip middleware
 
-List public paths in `PathAuthConfig::exclude`. Since 0.3 `#[sa_ignore("/full/route/path")]` works as well; without a path it still does not affect middleware.
+List public paths in `PathAuthConfig::exclude`. Since 0.2.1 `#[sa_ignore("/full/route/path")]` works as well; without a path it still does not affect middleware.
 
 ### Online users are presence
 
-`OnlineManager::new()` stays process-local. Cross-instance presence requires `with_distributed_online()`. HTTP login does not call `mark_online`.
+`OnlineManager::new()` stays process-local. Cross-instance presence requires `DistributedOnlineStore` from `sa-token-online`. HTTP login does not call `mark_online`.
 
 ### `token_prefix` (exists)
 
@@ -75,7 +75,7 @@ Storage payloads (token info, sessions, nonce, OAuth2/SSO, …) go through `SaTo
 | `SaStorage::keys` | `SaStorage::scan` until `next_cursor == 0` |
 | Direct `SaStorage` in services | `SaTokenDao` (`set_object` / `get_object` / `cas` / `list_*`) |
 | `sa-token-plugin-*-core` | `sa-token-plugin-common` (`SaTokenState`) |
-| `FrameworkAdapter` | none (`SaTokenPlugin` replaced it in 0.2 and is removed in 0.3) |
+| `FrameworkAdapter` | none (`SaTokenPlugin` replaced it in 0.2.0 and is removed in 0.2.1) |
 | `init_manager` as happy path | `try_init_manager` → `Result` |
 | `put_stp_logic` / global registry | **Deprecated no-ops** — use `SaLogic::new` / `StpUtil::stp_logic` (cheap Clone façade; no registry) |
 | Process-local OAuth2/SSO `HashMap` | Dao-backed stores |
@@ -91,9 +91,9 @@ use sa_token_plugin_common::SaTokenState;
 
 ## Signatures and modules
 
-Prefer `try_build` / `try_init_manager` / `try_get_manager`. Adapters should read tokens with `token_io::read_token`. Login and grants go through `AuthService` / `AuthzService`. Multi-account uses `login_type` + `SaLogic`. `StpUtil::login` always uses default `login_type`; use `login_with_type` / `TokenBuilder` / `SaLogic` for others.
+Prefer `try_build` / `try_init_manager` / `try_get_manager`. Adapters should read tokens with `token_io::read_token`. Login and grants go through `SaTokenManager` / `AuthzService`. Multi-account uses `login_type` + `SaLogic`. `StpUtil::login` always uses default `login_type`; use `login_with_type` / `TokenBuilder` / `SaLogic` for others.
 
-Real new paths include: `dao.rs`, `keys.rs`, `token_io.rs`, `codec.rs`, `service/`, `stp_logic.rs`, `oauth2/`, `sso/`, `cleanup/`, and `sa-token-plugin-common`. Adapter adds `SaSerializer` / `SharedSerializer`. Dao has **no** `set_json`; configuration errors use `ConfigError`.
+Real new paths include: `dao.rs`, `keys.rs`, `token_io.rs`, `codec.rs`, `service/`, `stp_logic.rs`, `cleanup/`, `guard/`, and the crates `sa-token-oauth2`, `sa-token-sso`, `sa-token-online`, `sa-token-plugin-common`. Adapter adds `SaSerializer` / `SharedSerializer`. Dao has **no** `set_json`; configuration errors use `ConfigError`.
 
 ## Storage capability (short)
 
@@ -106,12 +106,12 @@ Do not rely on the database backend for nonce one-shot consume, online indexes, 
 
 ## Upgrade checklist
 
-1. Bump every `sa-token-*` dependency to `0.2.0`.
+1. Bump every `sa-token-*` dependency to `0.2.1`.
 2. Replace `*-core` imports with `sa-token-plugin-common` / the plugin prelude.
 3. Switch `init_manager` → `try_init_manager`; use `try_build` in libraries.
 4. Handle `Result` from token generation, online users, and JWT.
 5. Set `auto_renew(true)` only if you need 0.1.x renewal.
-6. Move public routes to `PathAuthConfig::exclude`.
+6. Move public routes to `PathAuthConfig::exclude`, or write `#[sa_ignore("/full/route/path")]`.
 7. Configure `token_prefix` / `is_write_cookie` when needed.
 8. Re-read OAuth2 (hashed secrets, PKCE) and SSO ticket consume.
 9. Replace `put_stp_logic` with `SaLogic::new` / `StpUtil::stp_logic` (registry is gone; old APIs are no-ops).

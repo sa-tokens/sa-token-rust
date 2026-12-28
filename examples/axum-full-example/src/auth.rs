@@ -4,12 +4,11 @@
 
 use axum::{
     Json,
-    extract::State,
     response::{IntoResponse, Response},
     http::StatusCode,
 };
+use sa_token_plugin_axum::{SaTokenError, StpUtil, sa_token_error_response};
 use serde::{Deserialize, Serialize};
-use crate::AppState;
 
 // ==================== 请求/响应类型 ====================
 
@@ -68,9 +67,9 @@ impl<T> ApiResponse<T> {
         }
     }
     
-    pub fn error(message: impl Into<String>) -> Self {
+    pub fn error(code: i32, message: impl Into<String>) -> Self {
         Self {
-            code: -1,
+            code,
             message: message.into(),
             data: None,
         }
@@ -79,54 +78,39 @@ impl<T> ApiResponse<T> {
 
 // ==================== 错误处理 ====================
 
+/// 业务错误。认证错误原样保留，由插件映射为 401、403、428 或 503。
+/// Business errors. Authentication errors are kept as they are; the plugin maps them to 401,
+/// 403, 428 or 503.
 pub enum ApiError {
-    Unauthorized(String),
-    Forbidden(String),
-    BadRequest(String),
+    Auth(SaTokenError),
+    InvalidCredentials,
     InternalError(String),
 }
 
-impl From<sa_token_plugin_axum::SaTokenError> for ApiError {
-    fn from(err: sa_token_plugin_axum::SaTokenError) -> Self {
-        match err {
-            sa_token_plugin_axum::SaTokenError::NotLogin => {
-                ApiError::Unauthorized("User not logged in".to_string())
-            }
-            sa_token_plugin_axum::SaTokenError::PermissionDenied
-            | sa_token_plugin_axum::SaTokenError::PermissionDeniedDetail(_) => {
-                ApiError::Forbidden("Permission denied".to_string())
-            }
-            sa_token_plugin_axum::SaTokenError::RoleDenied(_) => {
-                ApiError::Forbidden("Role required".to_string())
-            }
-            _ => ApiError::InternalError(format!("Authentication error: {}", err)),
-        }
+impl From<SaTokenError> for ApiError {
+    fn from(err: SaTokenError) -> Self {
+        ApiError::Auth(err)
     }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, code, message) = match self {
-            ApiError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, 401, msg),
-            ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, 403, msg),
-            ApiError::BadRequest(msg) => (StatusCode::BAD_REQUEST, 400, msg),
-            ApiError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, 500, msg),
+        let (status, message) = match self {
+            ApiError::Auth(err) => return sa_token_error_response(&err),
+            ApiError::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "用户名或密码错误 | Invalid username or password".to_string(),
+            ),
+            ApiError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
         };
-        
-        let body = Json(serde_json::json!({
-            "code": code,
-            "message": message,
-            "data": serde_json::Value::Null,
-        }));
-        
-        (status, body).into_response()
+        let body = ApiResponse::<()>::error(i32::from(status.as_u16()), message);
+        (status, Json(body)).into_response()
     }
 }
 
 // ==================== 登录接口 ====================
 
 pub async fn login(
-    State(state): State<AppState>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<ApiResponse<LoginResponse>>, ApiError> {
     // 验证用户名密码（实际应该查询数据库）
@@ -135,19 +119,16 @@ pub async fn login(
         "user" if req.password == "user123" => "user",
         "guest" if req.password == "guest123" => "guest",
         _ => {
-            return Err(ApiError::Unauthorized("用户名或密码错误".to_string()));
+            return Err(ApiError::InvalidCredentials);
         }
     };
     
     // 生成token
-    let token = state.sa_token.manager
-        .login(user_id)
-        .await
-        .map_err(|e| ApiError::InternalError(format!("登录失败: {}", e)))?;
+    let token = StpUtil::login(user_id).await?;
     
     // 获取用户权限和角色（使用 StpUtil）
-    let permissions = sa_token_plugin_axum::StpUtil::get_permissions(user_id).await;
-    let roles = sa_token_plugin_axum::StpUtil::get_roles(user_id).await;
+    let permissions = StpUtil::get_permissions(user_id).await;
+    let roles = StpUtil::get_roles(user_id).await;
     
     tracing::info!(
         "✅ 用户 {} 登录成功，权限: {:?}, 角色: {:?}", 

@@ -50,7 +50,7 @@ let config = PathAuthConfig::new()
 - 原始路径与规范化路径**任一**命中 `include` 即需要鉴权；**两者都**命中 `exclude` 才放行。
 - 编码无效、含 `.` / `..` 段、或把 `/`、`\` 藏在编码里的路径，只要配置了 `include` 就需要鉴权。
 
-::: warning 0.2.2 行为变化
+::: warning 0.2.1 行为变化
 此前 `/api/**` 按字符串前缀匹配，会连带命中 `/apixyz`、`/api-admin`。如果你依赖这一点来保护这些路径，升级后它们**不再受保护**，请单独加入 `include`。反过来，`exclude("/public/**")` 也不再放行 `/public-admin`。
 :::
 

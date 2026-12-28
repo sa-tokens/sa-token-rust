@@ -1,48 +1,37 @@
 # sa-token-storage-memory
 
-In-memory storage implementation for sa-token-rust.
+sa-token-rust 的内存存储，支持全部存储能力和过期时间，无需配置。适合开发、测试和单实例部署：
+重启后数据丢失，多个实例之间不共享。生产环境的多实例部署请用
+[sa-token-storage-redis](https://github.com/sa-tokens/sa-token-rust/tree/main/sa-token-storage-redis)。
 
-## Features
-
-- ⚡ **High Performance**: Ultra-fast in-memory storage
-- 🎯 **Zero Configuration**: Works out of the box
-- 🧪 **Perfect for Development**: Quick setup for testing
-- 💾 **TTL Support**: Automatic expiration handling
-
-## Installation
+The in-memory storage of sa-token-rust, with every storage capability and expiry, needing no
+configuration. It suits development, tests and single-instance deployments: data is lost on restart
+and not shared between instances. For several instances use
+[sa-token-storage-redis](https://github.com/sa-tokens/sa-token-rust/tree/main/sa-token-storage-redis).
 
 ```toml
 [dependencies]
-sa-token-storage-memory = "0.2.0"
+sa-token-storage-memory = "0.2.1"
 ```
-
-## Usage
 
 ```rust
+use sa_token_core::SaTokenConfig;
 use sa_token_storage_memory::MemoryStorage;
-use sa_token_plugin_axum::SaTokenState;
 use std::sync::Arc;
 
-let storage = Arc::new(MemoryStorage::new());
-
-let state = SaTokenState::builder()
-    .storage(storage)
+let manager = SaTokenConfig::builder()
+    .storage(Arc::new(MemoryStorage::new()))
     .timeout(7200)
-    .build();
+    .try_build()?;
 ```
 
-## ⚠️ Important Notes
+使用框架插件时，默认 feature `memory` 已经包含本 crate。
+The framework plugins include this crate through their default feature `memory`.
 
-- **Not for Production**: Data is lost on restart
-- **Single Instance**: Does not work across multiple servers
-- **Memory Limited**: Suitable for development and testing only
+## 许可证 | License
 
-For production environments, use [sa-token-storage-redis](../sa-token-storage-redis) instead.
+MIT OR Apache-2.0
 
-## Author
+---
 
-**金书记**
-
-## License
-
-Licensed under either of Apache-2.0 or MIT.
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

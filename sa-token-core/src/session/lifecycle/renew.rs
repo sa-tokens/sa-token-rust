@@ -56,6 +56,26 @@ impl SessionLifecycle {
         }
     }
 
+    /// 自动模式下，token 自己的有效期（毫秒）比 `timeout` 短时返回它。这是登录时有意指定的限制，
+    /// 续期只按这个长度顺延，不能放宽到 `timeout`。
+    /// In automatic mode, the token's own lifetime in milliseconds if shorter than `timeout`.
+    /// It was chosen at login, so renewal slides it by that length and never widens it.
+    fn own_lifetime_ms(&self, info: &TokenInfo) -> Option<i64> {
+        /// 签发时两个时间戳先后取得，相差不到一秒 | Both stamps are taken within a second
+        const STAMP_TOLERANCE_MS: i64 = 1000;
+        let timeout = self.config.token.timeout;
+        // 有闲置上限时由它决定窗口 | An idle limit decides the window instead
+        if self.config.token.renew_threshold != 0
+            || timeout <= 0
+            || info.effective_active_timeout(&self.config) > 0
+        {
+            return None;
+        }
+        let granted = (info.expire_time? - info.last_active_time).num_milliseconds();
+        (granted > 0 && granted.saturating_add(STAMP_TOLERANCE_MS) < timeout.saturating_mul(1000))
+            .then_some(granted)
+    }
+
     /// 是否需要自动续期 | Whether to renew automatically
     pub(super) fn should_auto_renew(&self, info: &TokenInfo) -> bool {
         let threshold = self.config.token.renew_threshold;
@@ -72,6 +92,10 @@ impl SessionLifecycle {
         if threshold > 0 {
             return left.num_seconds() <= threshold;
         }
+        if let Some(granted) = self.own_lifetime_ms(info) {
+            let used = granted - left.num_milliseconds();
+            return used >= TokenInfo::activity_lag_ms(granted / 1000);
+        }
         // 剩余寿命一旦少于一个完整窗口就续期。续期会多给一段余量，因此写入仍被节流。
         // Renew as soon as less than a full window is left. A renewal grants some extra time,
         // which is what keeps the writes throttled.
@@ -83,6 +107,9 @@ impl SessionLifecycle {
     /// Lifetime after an automatic renewal: a full window plus the throttling margin, so a
     /// token idle for less than a window never expires.
     fn auto_ttl(&self, info: &TokenInfo) -> Option<Duration> {
+        if let Some(granted) = self.own_lifetime_ms(info) {
+            return u64::try_from(granted).ok().map(Duration::from_millis);
+        }
         let window = self.auto_window(info);
         let margin = u64::try_from(TokenInfo::activity_lag_ms(window)).unwrap_or(0);
         positive_secs(window)?.checked_add(Duration::from_millis(margin))

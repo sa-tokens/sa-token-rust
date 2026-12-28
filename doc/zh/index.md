@@ -10,13 +10,13 @@
 
 ## 它能做什么
 
-登录、登出、踢人、顶号由核心 `AuthService` 编排。应用侧通常调用 `StpUtil::login`、`logout`、`kick_out` 等静态门面。例如：`let token = StpUtil::login("10001").await?;`
+登录、登出、踢人、顶号由核心 `SaTokenManager` 编排。应用侧通常调用 `StpUtil::login`、`logout`、`kick_out` 等静态门面。例如：`let token = StpUtil::login("10001").await?;`
 
 权限与角色经 `AuthzService`。你可以在代码里用 `has_permission` / `check_role`，也可以在 handler 上挂宏，例如 `#[sa_check_permission("user:add")]`。通配匹配与 Exact 策略见 [权限匹配与宏](/zh/guide/permission-matching.md)。
 
 中间件路径鉴权使用 `PathAuthConfig`。公开路由写入 `exclude`，或用 `#[sa_ignore("/完整/路由/路径")]`。详见 [路径鉴权](/zh/guide/path-auth.md)。
 
-存储后端 Memory、Redis、Database 统一经 `SaTokenDao`。插件通过 Cargo feature 切换后端，键布局由 `SaKeys` 管理。存储载荷默认经可插拔 `SaSerializer` / `SharedSerializer` 编为 JSON（可选 `fory` 二进制 — 见 [存储](/zh/guide/storage.md)）。Token 读写走核心 `token_io`（`read_token` / `write_token_cookie`），与各框架适配器一致。
+存储后端 Memory 和 Redis 统一经 `SaTokenDao`。插件通过 Cargo feature 切换后端，键布局由 `SaKeys` 管理。存储载荷默认经可插拔 `SaSerializer` / `SharedSerializer` 编为 JSON（可选 `fory` 二进制 — 见 [存储](/zh/guide/storage.md)）。Token 读写走核心 `token_io`（`read_token` / `write_token_cookie`），与各框架适配器一致。
 
 JWT、Nonce、Refresh、OAuth2（含 PKCE）、SSO、WebSocket 鉴权、在线 presence、分布式 Session 与事件总线各自有独立指南，可按需接入。
 
@@ -26,11 +26,14 @@ JWT、Nonce、Refresh、OAuth2（含 PKCE）、SSO、WebSocket 鉴权、在线 p
 
 ```text
 sa-token-rust/
-├── sa-token-core/           # Dao、keys、service、token_io、oauth2/、sso/、StpUtil、SaLogic
+├── sa-token-core/           # SaTokenManager、StpUtil、SaLogic、登录态、路径规则、token_io
+├── sa-token-oauth2/         # OAuth2 授权服务端（可选）
+├── sa-token-sso/            # 单点登录（可选）
+├── sa-token-online/         # 在线用户、WebSocket 鉴权、分布式 Session（可选）
 ├── sa-token-adapter/        # SaStorage、SaSerializer、SaRequest / SaResponse、scan
 ├── sa-token-macro/          # 过程宏
 ├── sa-token-plugin-common/  # SaTokenState、rejection（各插件再导出）
-├── sa-token-storage-*/      # memory / redis / database
+├── sa-token-storage-*/      # memory / redis / database（实验性）/ testkit
 ├── sa-token-plugin-*/       # axum、actix-web、poem、rocket、warp、salvo、tide、gotham、ntex、tonic
 └── doc/                     # 本站点（VitePress）
 ```

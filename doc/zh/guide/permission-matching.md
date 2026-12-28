@@ -44,7 +44,7 @@ StpUtil::has_all_permissions("10001", &["user:add", "user:list"]).await;
 StpUtil::has_any_permission("10001", &["admin:all", "user:add"]).await;
 ```
 
-旧别名 `has_permissions_and` / `has_permissions_or` 自 0.3 弃用。
+旧别名 `has_permissions_and` / `has_permissions_or` 自 0.2.1 弃用。
 
 ## 宏 `sa_check_*`
 

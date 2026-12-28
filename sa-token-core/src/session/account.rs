@@ -1,9 +1,9 @@
 //! 账号登录记录、refresh 记录与 token 墓碑的持久化格式。
 //!
-//! 这些格式在 0.4 之后冻结：字段只增加、带默认值，不改名、不删除。
+//! 这些格式保存在用户的存储中，保持冻结：字段只增加、带默认值，不改名、不删除。
 //!
 //! Persisted formats of the account login record, the refresh record and token tombstones.
-//! Frozen after 0.4: fields may only be added, always with a default.
+//! They live in users' storage and are frozen: fields may only be added, always with a default.
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -229,8 +229,8 @@ pub(crate) enum RefreshState {
     Superseded,
 }
 
-/// refresh token 指向的登录。后面几个字段只在 0.2 写入的记录中出现。
-/// The login a refresh token belongs to. The trailing fields occur only in 0.2 records.
+/// refresh token 指向的登录。后面几个字段只在旧版本写入的记录中出现。
+/// The login a refresh token belongs to. The trailing fields occur only in records of older versions.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct RefreshRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,8 +269,8 @@ impl RefreshRecord {
     }
 }
 
-/// 墓碑前缀。不是合法 JSON，0.2 读到会反序列化失败，按无效 token 拒绝。
-/// Tombstone prefix. Not valid JSON, so 0.2 fails to decode it and rejects the token.
+/// 墓碑前缀。不是合法 JSON，旧版本读到会反序列化失败，按无效 token 拒绝。
+/// Tombstone prefix. Not valid JSON, so older versions fail to decode it and reject the token.
 const TOMBSTONE_PREFIX: &str = "\u{1}REV:";
 const TOMBSTONE_SEP: char = '\u{1}';
 

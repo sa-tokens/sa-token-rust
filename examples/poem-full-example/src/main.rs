@@ -11,55 +11,37 @@
 use std::sync::Arc;
 use poem::{
     Route, Server, listener::TcpListener, 
-    handler, web::Json, web::Data, EndpointExt,
-    Result as PoemResult,
+    handler, web::Json, EndpointExt, IntoResponse,
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use sa_token_plugin_poem::*;
 
-/// API 错误类型
+/// 业务错误。认证错误原样保留，由插件映射为 401、403、428 或 503。
+/// Business errors. Authentication errors are kept as they are; the plugin maps them to 401,
+/// 403, 428 or 503.
 pub enum ApiError {
-    Unauthorized(String),
-    Forbidden(String),
-    InternalError(String),
+    Auth(SaTokenError),
+    InvalidCredentials,
 }
 
-// sa_token_plugin_poem re-export 了 sa_token_core::SaTokenError，
-// 二者是同一类型，只能实现一次 From（此前两份 impl 触发 E0119）。
 impl From<SaTokenError> for ApiError {
     fn from(err: SaTokenError) -> Self {
-        match err {
-            SaTokenError::NotLogin => {
-                ApiError::Unauthorized("User not logged in".to_string())
-            }
-            SaTokenError::PermissionDenied 
-            | SaTokenError::PermissionDeniedDetail(_) => {
-                ApiError::Forbidden("Permission denied".to_string())
-            }
-            SaTokenError::RoleDenied(_) => {
-                ApiError::Forbidden("Role required".to_string())
-            }
-            _ => ApiError::InternalError(format!("Authentication error: {}", err)),
-        }
+        ApiError::Auth(err)
     }
 }
 
 impl From<ApiError> for poem::Error {
     fn from(err: ApiError) -> Self {
-        let (status, message) = match err {
-            ApiError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, msg),
-            ApiError::Forbidden(msg) => (StatusCode::FORBIDDEN, msg),
-            ApiError::InternalError(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg),
-        };
-        
-        poem::Error::from_string(
-            serde_json::json!({
-                "code": status.as_u16(),
-                "message": message,
-            }).to_string(),
-            status
-        )
+        poem::Error::from_response(match err {
+            ApiError::Auth(err) => sa_token_error_response(&err),
+            ApiError::InvalidCredentials => {
+                let body = ApiResponse::<()>::error(401, "用户名或密码错误 | Invalid username or password");
+                Json(body)
+                    .with_status(StatusCode::UNAUTHORIZED)
+                    .into_response()
+            }
+        })
     }
 }
 
@@ -80,10 +62,10 @@ impl<T: Serialize> ApiResponse<T> {
         }
     }
     
-    fn error(code: i32, message: String) -> Self {
+    fn error(code: i32, message: impl Into<String>) -> Self {
         Self {
             code,
-            message,
+            message: message.into(),
             data: None,
         }
     }
@@ -119,6 +101,8 @@ async fn main() -> Result<(), std::io::Error> {
         .storage(Arc::new(MemoryStorage::new()))
         .token_name("Authorization")
         .timeout(86400)  // 24小时
+        // 活跃用户的登录自动续期 | Keep the logins of active users alive
+        .auto_renew(true)
         .build();
     
     // StpUtil 已在 build() 时自动初始化
@@ -153,8 +137,7 @@ async fn main() -> Result<(), std::io::Error> {
         .at("/api/admin/config", poem::get(admin_config))
         
         // 应用中间件（Poem：用 SaTokenLayer::with_path_auth，非 Middleware::new）
-        .with(SaTokenLayer::with_path_auth(sa_token_state.clone(), path_auth))
-        .data(sa_token_state);
+        .with(SaTokenLayer::with_path_auth(sa_token_state, path_auth));
     
     tracing::info!("📡 服务器运行在 http://127.0.0.1:3000");
     tracing::info!("   试试访问: http://127.0.0.1:3000/api/health");
@@ -241,9 +224,8 @@ async fn health_check() -> Json<ApiResponse<String>> {
 /// 登录接口
 #[handler]
 async fn login(
-    Data(state): Data<&SaTokenState>,
     Json(req): Json<LoginRequest>,
-) -> PoemResult<Json<ApiResponse<LoginResponse>>> {
+) -> Result<Json<ApiResponse<LoginResponse>>, ApiError> {
     tracing::info!("🔑 用户登录请求: username={}", req.username);
     
     // 验证用户名密码（这里简化处理）
@@ -255,17 +237,11 @@ async fn login(
     };
     
     if !valid {
-        return Ok(Json(ApiResponse::error(401, "Invalid username or password".to_string())));
+        return Err(ApiError::InvalidCredentials);
     }
     
     // 执行登录
-    let token = state.manager
-        .login(user_id)
-        .await
-        .map_err(|e| poem::Error::from_string(
-            format!("登录失败: {}", e),
-            StatusCode::INTERNAL_SERVER_ERROR
-        ))?;
+    let token = StpUtil::login(user_id).await?;
     
     // 获取用户权限和角色
     let permissions = StpUtil::get_permissions(user_id).await;

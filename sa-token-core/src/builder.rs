@@ -280,8 +280,8 @@ impl SaTokenConfigBuilder {
         self
     }
 
-    /// 设置是否识别并迁移 0.2 写入的登录（默认开启）
-    /// Set whether logins written by 0.2 are recognised and migrated (on by default)
+    /// 设置是否识别并迁移旧版本写入的登录（默认开启）
+    /// Set whether logins written by older versions are recognised and migrated (on by default)
     pub fn migrate_legacy_logins(mut self, enabled: bool) -> Self {
         self.config.session.migrate_legacy_logins = enabled;
         self
@@ -377,7 +377,7 @@ impl SaTokenConfigBuilder {
     /// 不再起作用：上下文只通过 `SaTokenContext::scope` 建立
     /// Has no effect: a context only comes from `SaTokenContext::scope`
     #[deprecated(
-        since = "0.3.0",
+        since = "0.2.1",
         note = "has no effect; enter a context with `SaTokenContext::scope`"
     )]
     pub fn context_auto_create(self, _enable: bool) -> Self {
@@ -574,7 +574,7 @@ impl SaTokenConfigBuilder {
     }
 
     /// 同 [`build_local`](Self::build_local) | Same as [`build_local`](Self::build_local)
-    #[deprecated(since = "0.3.0", note = "renamed to `build_local`")]
+    #[deprecated(since = "0.2.1", note = "renamed to `build_local`")]
     #[must_use]
     pub fn build_manager_only(self) -> SaTokenManager {
         self.build_local()

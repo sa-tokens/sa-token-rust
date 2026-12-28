@@ -66,11 +66,11 @@ let token = StpUtil::stp_logic("admin")?.login("10001").await?;
 
 **注意：** `login` / `login_with_extra` 固定登录到 **default** 账号体系，**不会**走 `resolve_login_type`。非 default 请用 `StpUtil::stp_logic(login_type)?`（[`SaLogic`](./multi-account.md)）或 `TokenBuilder`。
 
-其余多数短方法（`kick_out`、`get_session`、`disable`、`has_permission` 等）在有请求上下文时优先用当前 `login_type`，否则回落 `default`。`*_with_type` 系列自 0.3 弃用，改用 `StpUtil::stp_logic(login_type)?` 上的同名方法。
+其余多数短方法（`kick_out`、`get_session`、`disable`、`has_permission` 等）在有请求上下文时优先用当前 `login_type`，否则回落 `default`。`*_with_type` 系列自 0.2.1 弃用，改用 `StpUtil::stp_logic(login_type)?` 上的同名方法。
 
 ## TokenBuilder
 
-链式登录；结束时必须 `.login(None)`（`None` 用构建器里的 id，`Some(id)` 可覆盖）。
+链式登录；结束时必须 `.login(None::<String>)`（`None` 用构建器里的 id，`Some(id)` 可覆盖）。
 
 ```rust
 use chrono::{Duration, Utc};
@@ -83,7 +83,7 @@ let token = StpUtil::builder("10001")
     .nonce("once-abc")                           // 需配置 enable_nonce
     .expire_at(Utc::now() + Duration::hours(2))  // 绝对过期
     // .expire_at_unix(1_700_000_000)            // 或 Unix 秒
-    .login(None)
+    .login(None::<String>)
     .await?;
 ```
 

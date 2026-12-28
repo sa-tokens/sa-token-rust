@@ -269,8 +269,7 @@ pub enum GrantWritePolicy {
     Reject,
 }
 
-/// Logout range for `AuthService::logout` / default config.
-/// `AuthService::logout` / 默认配置使用的登出范围。
+/// 登出时下线的范围 | How much a logout ends
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[non_exhaustive]
 pub enum LogoutRange {
@@ -285,7 +284,7 @@ pub enum LogoutRange {
 mod tests {
     use super::*;
 
-    /// 0.2 配置文件中的名字全部继续有效 | Every name used in a 0.2 file keeps working
+    /// 旧版本配置文件中的名字全部继续有效 | Every name used in an older file keeps working
     #[test]
     fn reads_the_flat_format() {
         let config: SaTokenConfig = serde_json::from_value(serde_json::json!({

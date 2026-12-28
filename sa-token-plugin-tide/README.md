@@ -1,6 +1,11 @@
 # sa-token-plugin-tide
 
-sa-token-rust 的 Tide 集成 | Tide integration for sa-token-rust
+sa-token-rust 的 Tide 集成：校验请求中的 token，按路径规则拦截未登录的请求，并让处理函数可以使用
+`StpUtil` 和 `#[sa_check_*]` 宏。已重新导出核心类型、宏和存储，只需依赖这一个 crate。
+
+The Tide integration for sa-token-rust: it validates the token of each request, rejects anonymous
+requests by path rules, and lets handlers use `StpUtil` and the `#[sa_check_*]` macros. It
+re-exports the core types, macros and storages, so this one crate is all you need.
 
 ```toml
 [dependencies]
@@ -53,5 +58,13 @@ async fn main() -> tide::Result<()> {
 | `redis` | Redis 存储 | Redis storage |
 | `database` | 实验性，不能保存登录态 | Experimental; cannot keep logins |
 
-更多说明见[框架集成指南](../doc/zh/guide/framework-integration.md)。
-See the [framework integration guide](../doc/guide/framework-integration.md) for more.
+更多说明见[框架集成指南](https://github.com/sa-tokens/sa-token-rust/blob/main/doc/zh/guide/framework-integration.md)。
+See the [framework integration guide](https://github.com/sa-tokens/sa-token-rust/blob/main/doc/guide/framework-integration.md) for more.
+
+## 许可证 | License
+
+MIT OR Apache-2.0
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

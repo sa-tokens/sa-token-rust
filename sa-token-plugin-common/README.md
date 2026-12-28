@@ -17,3 +17,11 @@ let state = SaTokenState::builder()
     .timeout(7200)
     .build();
 ```
+
+## 许可证 | License
+
+MIT OR Apache-2.0
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

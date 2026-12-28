@@ -63,11 +63,11 @@ let token = StpUtil::stp_logic("admin")?.login("10001").await?;
 
 **Important:** `login` / `login_with_extra` always log into the **default** account system. They do **not** call `resolve_login_type`. For `admin` / `user` / other types, use `TokenBuilder` or `StpUtil::stp_logic(login_type)?`, a bound [`SaLogic`](./multi-account.md).
 
-Most **other** short APIs (`kick_out`, `get_session`, `disable`, `has_permission`, …) use the current request `login_type` when present, otherwise `default`. The `*_with_type` variants are deprecated since 0.3; use the same method of `StpUtil::stp_logic(login_type)?`.
+Most **other** short APIs (`kick_out`, `get_session`, `disable`, `has_permission`, …) use the current request `login_type` when present, otherwise `default`. The `*_with_type` variants are deprecated since 0.2.1; use the same method of `StpUtil::stp_logic(login_type)?`.
 
 ## TokenBuilder
 
-Fluent login; finish with `.login(None)` (`None` keeps the builder id; `Some(id)` overrides).
+Fluent login; finish with `.login(None::<String>)` (`None` keeps the builder id; `Some(id)` overrides).
 
 ```rust
 use chrono::{Duration, Utc};
@@ -80,7 +80,7 @@ let token = StpUtil::builder("10001")
     .nonce("once-abc")                    // requires enable_nonce
     .expire_at(Utc::now() + Duration::hours(2))  // absolute expiry
     // .expire_at_unix(1_700_000_000)     // or Unix seconds
-    .login(None)
+    .login(None::<String>)
     .await?;
 ```
 

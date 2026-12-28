@@ -180,7 +180,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 注：也可以在 build() 后手动注册更多监听器
     // Note: You can also manually register more listeners after build()
-    // StpUtil::event_bus().register(Arc::new(AnotherListener));
+    // StpUtil::register_listener(Arc::new(AnotherListener));
 
     // 5. 测试登录事件
     println!("\n========================================");
@@ -225,8 +225,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(">>> 测试5: WebSocket 认证（触发 Login 事件）");
     println!("========================================\n");
 
-    let manager_arc = Arc::new(manager.clone());
-    let ws_auth = WsAuthManager::new(manager_arc);
+    let ws_auth = WsAuthManager::new(manager.clone());
 
     // 先登录获取 token
     let ws_token = StpUtil::login("ws_user_001").await?;

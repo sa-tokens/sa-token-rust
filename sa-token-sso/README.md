@@ -35,5 +35,13 @@ assert!(server.validate_ticket(&ticket.ticket_id, "https://app.example").await.i
 |---|---|---|
 | `http` | `HttpTicketChecker`、`HttpSloNotifier`，依赖 `reqwest` | Ticket checks and logout notices over HTTP, using `reqwest` |
 
-完整流程见 [`examples/sso_example.rs`](../examples/sso_example.rs)。
+完整流程见 [`examples/sso_example.rs`](https://github.com/sa-tokens/sa-token-rust/blob/main/examples/sso_example.rs)。
 See the example for the complete flow.
+
+## 许可证 | License
+
+MIT OR Apache-2.0
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

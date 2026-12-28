@@ -1,5 +1,25 @@
+# Tonic 完整示例 | Complete Tonic example
 
-### apisix 配置
+用 sa-token-rust 保护 gRPC 服务：`SaTokenGrpcLayer` 按 RPC 路径要求登录，`HealthCheck` 和 `Login` 公开。
+
+A gRPC service protected by sa-token-rust: `SaTokenGrpcLayer` requires a login by RPC path, while
+`HealthCheck` and `Login` are public.
+
+```bash
+cd examples/tonic-full-example
+cargo run        # 0.0.0.0:3000，需要 protoc | needs protoc
+
+grpcurl -plaintext -import-path proto -proto auth.proto \
+  -d '{"username":"admin","password":"admin123"}' localhost:3000 auth.AuthService/Login
+grpcurl -plaintext -import-path proto -proto auth.proto \
+  -H 'satoken: Bearer <token>' localhost:3000 auth.AuthService/GetUserInfo
+```
+
+测试账号 | Test accounts: `admin/admin123`, `user/user123`, `guest/guest123`
+
+## 通过 APISIX 访问 | Behind APISIX
+
+
 > grpc-transcode需上传proto
 ``` yaml
 {
@@ -65,3 +85,7 @@
 }
 
 ```
+
+---
+
+更多信息请查阅 | For more information, see: https://github.com/sa-tokens/sa-token-rust

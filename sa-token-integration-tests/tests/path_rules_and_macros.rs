@@ -403,4 +403,32 @@ mod actix_scope {
             assert_eq!(status.as_u16(), expected, "{path}");
         }
     }
+
+    /// actix 的 `{tail:.*}` 也匹配空串，所以 `/files/` 会到达处理函数，规则必须覆盖它。
+    /// `{tail:.*}` in actix accepts an empty string, so `/files/` reaches the handler and the
+    /// rule has to cover it.
+    #[expect(
+        clippy::literal_string_with_formatting_args,
+        reason = "a route pattern, not a format string"
+    )]
+    #[actix_web::test]
+    async fn a_tail_rule_covers_the_empty_tail() {
+        let app = test::init_service(
+            App::new()
+                .wrap(SaTokenLayer::with_path_auth(
+                    state(),
+                    rules(&["/files/{tail:.*}"], &[]),
+                ))
+                .route("/files/{tail:.*}", web::get().to(async || "secret")),
+        )
+        .await;
+        for path in ["/files/a", "/files/a/b", "/files/"] {
+            let request = test::TestRequest::get().uri(path).to_request();
+            let status = match test::try_call_service(&app, request).await {
+                Ok(response) => response.status(),
+                Err(error) => error.as_response_error().status_code(),
+            };
+            assert_eq!(status.as_u16(), 401, "{path}");
+        }
+    }
 }

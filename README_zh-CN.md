@@ -6,10 +6,10 @@
 
 ## ✨ 特性
 
-- 🚀 **多框架支持**: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
+- 🚀 **多框架支持**: Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex，以及 Tonic（gRPC）
 - 🔐 **完整的认证**: 登录、登出、Token 验证、Session 管理
 - 🛡️ **细粒度授权**: 基于权限和角色的访问控制
-- 💾 **灵活存储**: 内存、Redis、数据库后端；可插拔 `SaSerializer`（默认 JSON，可选 `fory` 二进制）
+- 💾 **灵活存储**: 内存和 Redis 后端（PostgreSQL 为实验性，不能用于登录）；可插拔 `SaSerializer`（默认 JSON，可选 `fory` 二进制）
 - 🎯 **易于使用**: 过程宏和工具类简化集成
 - ⚡ **高性能**: 零拷贝设计，支持 async/await
 - 🔧 **高度可配置**: Token 超时、Cookie 选项、自定义 Token 名称
@@ -94,7 +94,7 @@ sa-token-rust/
 
 3. **插件层（sa-token-plugin-*）**：针对不同 Web 框架的集成插件，每个插件都实现了框架特定的中间件和提取器，但对外提供统一的 API。
 
-4. **存储层（sa-token-storage-*）**：多种存储后端实现，包括内存存储、Redis 存储和数据库存储，用户可以根据实际需求选择。
+4. **存储层（sa-token-storage-*）**：内存存储用于开发，Redis 存储用于生产；其他数据库可以实现 `SaStorage` 接入。
 
 5. **工具层（sa-token-macro）**：提供过程宏，简化开发者的使用，通过注解式编程实现认证授权的声明式配置。
 
@@ -139,11 +139,11 @@ sa-token-rust/
 - `#[sa_ignore("/完整/路由/路径")]`: 该路由免登录，不受 `PathAuthConfig` 限制
 
 ### 4. **Web 框架插件**
-支持的框架：Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex
+支持的框架：Axum, Actix-web, Poem, Rocket, Warp, Salvo, Tide, Gotham, Ntex，以及 Tonic（gRPC）
 
 所有插件都提供：
 - 使用 Builder 模式的状态管理
-- 双重中间件（基础 + 强制登录）
+- 中间件：校验 token、按路径拦截，以及要求登录、权限或角色
 - 三种提取器（必须、可选、LoginId）
 - 请求/响应适配器
 - 从 Header/Cookie/Query 提取 Token
@@ -172,7 +172,8 @@ use sa_token_plugin_axum::*;  // ✨ 你需要的一切！
 // - SaTokenManager, StpUtil
 // - MemoryStorage, RedisStorage（通过 features）
 // - 所有宏：#[sa_check_login], #[sa_check_permission]
-// - JWT, OAuth2, WebSocket, 在线用户等
+// - JWT、Nonce、Refresh Token、事件监听等
+// OAuth2、单点登录、在线用户在独立的 crate 中，见下文“可选扩展”
 ```
 
 **通过 features 选择存储后端：**
@@ -284,7 +285,7 @@ use std::sync::Arc;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 连接 Redis（带密码）
     let storage = RedisStorage::new(
-        "redis://:Aq23-hjPwFB3mBDNFp3W1@localhost:6379/0",
+        "redis://:your-password@localhost:6379/0",
         "sa-token:"
     ).await?;
     
@@ -309,7 +310,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = RedisConfig {
         host: "localhost".to_string(),
         port: 6379,
-        password: Some("Aq23-hjPwFB3mBDNFp3W1".to_string()),
+        password: Some("your-password".to_string()),
         database: 0,
         pool_size: 10,
     };
@@ -337,7 +338,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let storage = RedisStorage::builder()
         .host("localhost")
         .port(6379)
-        .password("Aq23-hjPwFB3mBDNFp3W1")
+        .password("your-password")
         .database(0)
         .key_prefix("sa-token:")
         .build()
@@ -359,7 +360,7 @@ use sa_token_core::StpUtil;
 
 // 用户登录
 let token = StpUtil::login("user_id_10001").await?;
-println!("Token: {}", token.value());
+println!("Token: {token}");
 
 // 设置权限和角色
 StpUtil::set_permissions(
@@ -377,44 +378,58 @@ StpUtil::set_roles(
 
 ```rust
 use axum::{Router, routing::get};
-use sa_token_plugin_axum::{SaTokenMiddleware, LoginIdExtractor};
+use sa_token_plugin_axum::*;
 
 async fn user_info(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
-    format!("当前用户: {}", login_id)
+    format!("当前用户: {login_id}")
 }
 
-async fn admin_panel(login_id: LoginIdExtractor) -> String {
-    // 检查权限
-    if !StpUtil::has_permission(&login_id.0, "admin:panel").await {
+async fn admin_panel(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    if !StpUtil::has_permission(&login_id, "admin:panel").await {
         return "无权限".to_string();
     }
-    format!("欢迎管理员: {}", login_id.0)
+    format!("欢迎管理员: {login_id}")
 }
 
-let app = Router::new()
+// 按路径拦截未登录的请求，公开接口写进 exclude
+let rules = PathAuthConfig::new()
+    .include(vec!["/**".into()])
+    .exclude(vec!["/login".into(), "/health".into()]);
+
+let app: Router = Router::new()
     .route("/user/info", get(user_info))
     .route("/admin/panel", get(admin_panel))
-    .layer(SaTokenMiddleware::new(state));
+    .layer(SaTokenLayer::with_path_auth(state, rules)); // 放在所有路由之后
 ```
+
+路径规则的写法、嵌套路由和 CORS 见[路径鉴权](doc/zh/guide/path-auth.md)。
 
 ### 5. 使用过程宏
 
+宏用在返回 `Result<T, E>` 的 `async fn` 上，`E` 要实现 `From<SaTokenError>`。axum 用现成的 `SaTokenRejection`：
+
 ```rust
-use sa_token_macro::*;
+use sa_token_plugin_axum::*;
 
 #[sa_check_login]
-async fn protected_route() -> &'static str {
-    "此路由需要登录"
+async fn protected_route() -> Result<&'static str, SaTokenRejection> {
+    Ok("此路由需要登录")
 }
 
 #[sa_check_permission("user:delete")]
-async fn delete_user(user_id: String) -> &'static str {
-    "用户已删除"
+async fn delete_user() -> Result<&'static str, SaTokenRejection> {
+    Ok("用户已删除")
 }
 
 #[sa_check_role("admin")]
-async fn admin_only() -> &'static str {
-    "仅管理员可见内容"
+async fn admin_only() -> Result<&'static str, SaTokenRejection> {
+    Ok("仅管理员可见")
+}
+
+// 不受路径规则限制。要写完整的路由路径，包括嵌套路由的前缀
+#[sa_ignore("/api/{id}/user/login", method = "POST")]
+async fn login() -> &'static str {
+    "ok"
 }
 ```
 
@@ -450,11 +465,11 @@ impl SaTokenListener for MyListener {
 }
 
 // 注册监听器
-StpUtil::register_listener(Arc::new(MyListener)).await;
+StpUtil::register_listener(Arc::new(MyListener));
 
 // 或使用内置的日志监听器
 use sa_token_core::LoggingListener;
-StpUtil::register_listener(Arc::new(LoggingListener)).await;
+StpUtil::register_listener(Arc::new(LoggingListener));
 
 // 事件会自动触发
 let token = StpUtil::login("user_123").await?; // 触发登录事件
@@ -487,11 +502,9 @@ let config = SaTokenConfig::builder()
 | **Random64** | 64 字符 | `a3f5c9d8...` | 更长的随机字符串，安全性更高 |
 | **Random128** | 128 字符 | `a3f5c9d8...` | 最长随机字符串，超高安全性 |
 | **Jwt** | 可变长度 | `eyJhbGc...` | 自包含令牌，带有声明信息 ([JWT指南](doc/zh/guide/jwt.md)) |
-| **Hash** ⭐ | 64 字符 | `472c7dce...` | SHA256 哈希，包含用户信息，可追溯 |
-| **Timestamp** ⭐ | ~30 字符 | `1760404107094_a8f4f17d88fcddb8` | 包含时间戳，易于追踪 |
-| **Tik** ⭐ | 8 字符 | `GIxYHHD5` | 短小精悍，适合分享 |
-
-⭐ = 本版本新增
+| **Hash** | 64 字符 | `472c7dce...` | SHA256 哈希，包含用户信息，可追溯 |
+| **Timestamp** | ~30 字符 | `1760404107094_a8f4f17d88fcddb8` | 包含时间戳，易于追踪 |
+| **Tik** | 8 字符 | `GIxYHHD5` | 短小精悍，适合分享 |
 
 #### Token 风格示例
 
@@ -733,120 +746,183 @@ let terminal = StpUtil::get_terminal_info_by_token(&token).await?;
 
 ## 📚 框架集成示例
 
+下面都是可以直接运行的完整程序。Salvo、Tide、Gotham、Ntex、Tonic 的示例见各插件目录下的 README。
+
 ### Axum
 
 ```rust
-use axum::{Router, routing::{get, post}};
-use sa_token_plugin_axum::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
+use std::sync::Arc;
 
-let state = SaTokenState::builder()
-    .storage(Arc::new(MemoryStorage::new()))
-    .build();
+use axum::{Router, routing::get};
+use sa_token_plugin_axum::*;
 
-let app = Router::new()
-    .route("/user/info", get(user_info))
-    .layer(SaTokenMiddleware::new(state));
+async fn login() -> String {
+    StpUtil::login("user_1").await.map_or_else(|e| e.to_string(), |t| t.to_string())
+}
+
+async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[sa_check_permission("user:delete")]
+async fn delete_user() -> Result<&'static str, SaTokenRejection> {
+    Ok("deleted")
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    let app: Router = Router::new()
+        .route("/login", get(login))
+        .route("/me", get(me))
+        .route("/user/delete", get(delete_user))
+        .layer(SaTokenLayer::new(state.clone()))
+        .with_state(state);
+    axum::serve(tokio::net::TcpListener::bind("127.0.0.1:3000").await?, app).await
+}
 ```
 
 ### Actix-web
 
+`state` 要在 `HttpServer::new` 的闭包外创建：闭包对每个 worker 各执行一次，在里面创建会让内存存储各自独立，有效 token 随机返回 401。
+
 ```rust
+use std::sync::Arc;
+
 use actix_web::{App, HttpServer, web};
-use sa_token_plugin_actix_web::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
+use sa_token_plugin_actix_web::*;
 
-// 初始化 Sa-Token
-let sa_token_manager = conf::init_sa_token(None)
+async fn login() -> actix_web::Result<String> {
+    let token = StpUtil::login("user_1").await.map_err(|e| sa_token_error(&e))?;
+    Ok(token.to_string())
+}
+
+async fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[actix_web::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    HttpServer::new(move || {
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .wrap(SaTokenMiddleware::new(state.clone()))
+            .route("/login", web::get().to(login))
+            .route("/me", web::get().to(me))
+    })
+    .bind("127.0.0.1:3000")?
+    .run()
     .await
-    .expect("Sa-Token 初始化失败");
-
-// 创建 Sa-Token 状态
-let sa_token_state = SaTokenState {
-    manager: sa_token_manager.clone(),
-};
-
-// 创建应用状态数据
-let sa_token_data = web::Data::new(sa_token_state.clone());
-
-HttpServer::new(move || {
-    App::new()
-        // 注册中间件
-        .wrap(Logger::default())
-        .app_data(sa_token_data.clone()) // 注入 Sa-Token 到应用状态
-        .wrap(SaTokenMiddleware::new(sa_token_state.clone()))
-        
-        // 路由
-        .route("/api/login", web::post().to(login))
-        .route("/api/user/info", web::get().to(user_info))
-})
-.bind("0.0.0.0:3000")?
-.run()
-.await
-
-// 完整示例请参考 examples/actix-web-example/
+}
 ```
 
 ### Poem
 
 ```rust
-use poem::{Route, Server};
-use sa_token_plugin_poem::{SaTokenState, SaTokenMiddleware, LoginIdExtractor};
+use std::sync::Arc;
 
-let state = SaTokenState::builder()
-    .storage(Arc::new(MemoryStorage::new()))
-    .build();
+use poem::{EndpointExt, Route, Server, get, handler, listener::TcpListener};
+use sa_token_plugin_poem::*;
 
-let app = Route::new()
-    .at("/user/info", poem::get(user_info))
-    .with(SaTokenMiddleware::new(state));
+#[handler]
+async fn login() -> poem::Result<String> {
+    let token = StpUtil::login("user_1").await.map_err(|e| sa_token_error(&e))?;
+    Ok(token.to_string())
+}
 
-Server::new(TcpListener::bind("127.0.0.1:8080"))
-    .run(app)
-    .await
+#[handler]
+fn me(LoginIdExtractor(login_id): LoginIdExtractor) -> String {
+    login_id
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
+
+    let app = Route::new()
+        .at("/login", get(login))
+        .at("/me", get(me))
+        .with(SaTokenMiddleware::new(state));
+    Server::new(TcpListener::bind("127.0.0.1:3000")).run(app).await
+}
 ```
 
 ### Rocket
 
-```rust
-use rocket::{launch, get, routes};
-use sa_token_plugin_rocket::{SaTokenState, SaTokenFairing, LoginIdGuard};
+在处理函数里使用宏或读取当前请求的 `StpUtil` 方法时，路由要用 `with_sa_token` 挂载。
 
-#[get("/user/info")]
-fn user_info(login_id: LoginIdGuard) -> String {
-    format!("用户: {}", login_id.0)
+```rust
+use std::sync::Arc;
+
+use rocket::{get, routes};
+use sa_token_plugin_rocket::*;
+
+#[get("/me")]
+fn me(login_id: LoginIdGuard) -> String {
+    login_id.0
 }
 
-#[launch]
-fn rocket() -> _ {
+#[get("/current")]
+async fn current() -> Option<String> {
+    StpUtil::get_login_id_as_string().await.ok()
+}
+
+#[rocket::main]
+async fn main() -> Result<(), rocket::Error> {
     let state = SaTokenState::builder()
         .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
         .build();
-    
+
     rocket::build()
-        .attach(SaTokenFairing::new(state))
-        .mount("/", routes![user_info])
+        .attach(SaTokenLayer::new(state.clone()))
+        .mount("/", routes![me, current].with_sa_token(&state))
+        .launch()
+        .await?;
+    Ok(())
 }
 ```
 
 ### Warp
 
+在处理函数里使用宏或读取当前请求的 `StpUtil` 方法时，要在 `TokenData::scope` 中运行。
+
 ```rust
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use sa_token_plugin_warp::*;
 use warp::Filter;
-use sa_token_plugin_warp::{SaTokenState, sa_token_filter};
 
-let state = SaTokenState::builder()
-    .storage(Arc::new(MemoryStorage::new()))
-    .build();
+async fn me(token: TokenData) -> Result<String, Infallible> {
+    // 读取当前请求的 `StpUtil` 方法和宏需要在 `scope` 中运行
+    // Reading the current request through `StpUtil` or the macros needs to run inside `scope`
+    let login_id = token.scope(StpUtil::get_login_id_as_string()).await;
+    Ok(login_id.unwrap_or_default())
+}
 
-let routes = warp::path("user")
-    .and(warp::path("info"))
-    .and(sa_token_filter(state))
-    .map(|token_data| {
-        format!("用户信息")
-    });
+#[tokio::main]
+async fn main() {
+    let state = SaTokenState::builder()
+        .storage(Arc::new(MemoryStorage::new()))
+        .timeout(7200)
+        .build();
 
-warp::serve(routes)
-    .run(([127, 0, 0, 1], 8080))
-    .await;
+    let me = warp::path("me").and(sa_token_filter(state, None)).and_then(me);
+    warp::serve(me.recover(handle_sa_rejection)).run(([127, 0, 0, 1], 3000)).await;
+}
 ```
 
 ## 📖 文档
@@ -855,8 +931,6 @@ warp::serve(routes)
 - [StpUtil API 参考](doc/zh/guide/stp-util.md) - StpUtil 工具类完整指南
 - [权限匹配规则](doc/zh/guide/permission-matching.md) - 权限检查工作原理
 - [路径鉴权](doc/zh/guide/path-auth.md) - 配置基于路径的鉴权
-- [项目方案](docs/PROJECT_PLAN_zh-CN.md) - 目标、结构、关键规则与后续计划
-- [架构方案](docs/ARCHITECTURE_REFACTOR_zh-CN.md) - 设计、不变量与稳定性约定
 - [快速开始指南](doc/zh/guide/quick-start.md) - 快速入门
 
 ### 功能指南
@@ -883,7 +957,7 @@ warp::serve(routes)
 - [示例目录](examples/) - 所有功能的完整示例
   - `event_listener_example.rs` - 事件监听（包含 WebSocket 支持）
   - `jwt_example.rs` - JWT 生成和验证
-  - `token_styles_example.rs` - 7 种 Token 生成风格
+  - `token_styles_example.rs` - 9 种 Token 生成风格
   - `security_features_example.rs` - Nonce 和 Refresh Token
   - `oauth2_example.rs` - OAuth2 授权流程
   - `websocket_online_example.rs` - WebSocket 认证和在线用户管理
@@ -892,23 +966,29 @@ warp::serve(routes)
   - `axum-full-example/` - 完整的 Axum 框架集成示例
   - `actix-web-example/` - 完整的 Actix-web 框架集成示例
   - `poem-full-example/` - 完整的 Poem 框架集成示例
+  - `tonic-full-example/` - 完整的 Tonic（gRPC）集成示例
+  - `path_auth_example.rs` - 路径规则
+  - `stp_util_example.rs` - StpUtil 常用操作
+  - `sqlite-storage/` - 接入其他数据库
 
 ### 语言
 指南和错误参考提供中文和英文两套。
 
 ## 📋 版本历史
 
-### 0.3（开发中）
+### 版本 0.2.1（当前版本）
 
 - **登录态只有一个写入口**：踢下线、登出、封禁后，access token 和 refresh token 都立即失效。旧版本的登录在读取时自动迁移，用户无需重新登录。
 - **一次请求最多读一次登录态**：宏、提取器和 `StpUtil` 复用中间件的结果。
 - **多实例**：同一进程可以运行多个互不影响的 `SaTokenManager`，请求不会串号。
+- **路径规则**：`/api/**/user/**`、`/user/{id}`、`/pl*` 等写法可用，嵌套路由同时匹配完整路径和去掉前缀的路径。`#[sa_ignore("/完整/路由/路径")]` 可以让路由免登录。
+- **不再误判 401**：开启 `auto_renew` 后续期窗口默认按有效期自动确定，并修正了闲置冻结和 token 读取的边界问题；debug 日志写明每次拒绝的原因。
 - **拆分**：OAuth2、SSO、在线用户移到独立的 crate；每个框架只剩一个插件 crate。
 - **存储**：后端只需实现 7 个方法，附一致性测试 `sa-token-storage-testkit` 和 SQLite 示例。
 
-升级前请阅读[迁移指南](MIGRATION_0.2.md)。
+升级前请阅读[迁移指南](doc/zh/guide/migration-0.2.md)。
 
-### 版本 0.2.0（当前版本）
+### 版本 0.2.0
 
 **PathAuth 加固（瞬时假 401 / 存储抖动）：**
 - 🛡️ **单次加载鉴权**：`process_auth` / `run_auth_flow` 只调用一次 `load_and_touch`（不再 `is_valid` + `get_token_info` 双倍 IO）
@@ -978,12 +1058,6 @@ warp::serve(routes)
 - 增强了开发体验，API 设计更清晰
 - 更好地集成 IDE 工具和文档
 - 修复了所有示例项目以适配新的依赖结构
-
-**改进：**
-- 减少了 95% 的编译时警告
-- 提高了代码可读性和可维护性
-- 通过更清晰的 API 设计增强了开发者体验
-- 更好地集成 IDE 工具和文档
 
 ### 版本 0.1.5
 
@@ -1143,7 +1217,7 @@ let manager: SaTokenManager = SaTokenConfig::builder()
     .timeout(2_592_000)                  // token 有效期（秒），-1 = 永久
     .active_timeout(-1)                  // 最低活跃间隔（秒），-1 = 不限制
     .dynamic_active_timeout(false)       // 是否启用 per-token 动态 active_timeout
-    .auto_renew(false)                   // 访问时自动续签
+    .auto_renew(false)                   // 访问时自动续签，默认关闭
     .token_style(TokenStyle::Uuid)       // Uuid/SimpleUuid/Random32/64/128/Jwt/Hash/Timestamp/Tik
     // ── 并发 / 多端登录 ────────────────────────────────
     .is_concurrent(true)                 // 是否允许并发登录

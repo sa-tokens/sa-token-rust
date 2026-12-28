@@ -14,7 +14,7 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 
 [dev-dependencies]
 sa-token-core = { workspace = true }
-sa-token-storage-testkit = { path = "../../sa-token-storage-testkit" }
+sa-token-storage-testkit = { version = "0.2.1", path = "../../sa-token-storage-testkit" }
 tokio = { workspace = true }
 uuid = { workspace = true }
 
