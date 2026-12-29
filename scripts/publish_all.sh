@@ -57,7 +57,6 @@ fi
 
 # 发布顺序：基础库、扩展、插件、旧名称的转发包，最后根包
 publish "$WORKSPACE_ROOT/sa-token-adapter/Cargo.toml"
-publish "$WORKSPACE_ROOT/sa-token-storage-testkit/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-storage-memory/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-storage-redis/Cargo.toml"
 publish "$WORKSPACE_ROOT/sa-token-core/Cargo.toml"

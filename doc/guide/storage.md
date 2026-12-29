@@ -256,7 +256,8 @@ Verify it with the official conformance suite; a backend that passes is ready to
 
 ```toml
 [dev-dependencies]
-sa-token-storage-testkit = "0.2.1"
+# Not on crates.io. Take sa-token-adapter from the same git repository, so both use the same `SaStorage`
+sa-token-storage-testkit = { git = "https://github.com/sa-tokens/sa-token-rust" }
 ```
 
 ```rust

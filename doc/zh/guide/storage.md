@@ -256,7 +256,8 @@ impl SaStorage for MyStorage {
 
 ```toml
 [dev-dependencies]
-sa-token-storage-testkit = "0.2.1"
+# 没有发布到 crates.io。sa-token-adapter 也要用同一个 git 仓库的，保证两边是同一个 `SaStorage`
+sa-token-storage-testkit = { git = "https://github.com/sa-tokens/sa-token-rust" }
 ```
 
 ```rust

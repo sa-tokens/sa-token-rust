@@ -10,6 +10,8 @@ documentation.workspace = true
 keywords.workspace = true
 categories.workspace = true
 description = "Conformance tests and fault injection for sa-token-rust storage backends"
+# 只供本仓库测试使用，不发布 | Used by the tests of this repository only, not published
+publish = false
 
 [dependencies]
 sa-token-adapter = { workspace = true }

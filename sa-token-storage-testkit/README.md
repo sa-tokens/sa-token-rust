@@ -4,6 +4,17 @@
 
 ## 验证后端 | Verify a backend
 
+没有发布到 crates.io，用 git 依赖；`sa-token-adapter` 也要来自同一个仓库。
+Not published to crates.io: use a git dependency, and take `sa-token-adapter` from the same repository.
+
+```toml
+[dependencies]
+sa-token-adapter = { git = "https://github.com/sa-tokens/sa-token-rust" }
+
+[dev-dependencies]
+sa-token-storage-testkit = { git = "https://github.com/sa-tokens/sa-token-rust" }
+```
+
 ```rust
 // tests/conformance.rs
 sa_token_storage_testkit::storage_conformance_tests!(
