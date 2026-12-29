@@ -28,8 +28,8 @@ OAuth2, single sign-on and online users are separate crates: `sa-token-oauth2`, 
 
 ```toml
 [dependencies]
-sa-token-core = "0.2.1"
-sa-token-storage-memory = "0.2.1"
+sa-token-core = "0.2.2"
+sa-token-storage-memory = "0.2.2"
 tokio = { version = "1", features = ["full"] }
 ```
 

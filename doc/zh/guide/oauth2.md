@@ -5,7 +5,7 @@
 OAuth2 位于独立的 crate `sa-token-oauth2`（或根 crate 的 `oauth2` feature，路径为 `sa_token_rust::oauth2`）。
 
 ```toml
-sa-token-oauth2 = "0.2.1"
+sa-token-oauth2 = "0.2.2"
 ```
 
 `OAuth2Manager` 提供授权码、刷新、密码、客户端凭证等协议能力，状态经 `SaTokenDao` 持久化。可与现有 `SaTokenManager` 共享 Dao / 键前缀。

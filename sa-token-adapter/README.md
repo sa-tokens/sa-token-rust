@@ -11,7 +11,7 @@ it directly to plug in another database or web framework.
 
 ```toml
 [dependencies]
-sa-token-adapter = "0.2.1"
+sa-token-adapter = "0.2.2"
 async-trait = "0.1"
 ```
 

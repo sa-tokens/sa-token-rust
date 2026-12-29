@@ -6,8 +6,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-sa-token-plugin-tonic = { version = "0.2.1", path = "../../sa-token-plugin-tonic" }
-sa-token-core = { version = "0.2.1", path = "../../sa-token-core" }
+sa-token-plugin-tonic = { version = "0.2.2", path = "../../sa-token-plugin-tonic" }
+sa-token-core = { version = "0.2.2", path = "../../sa-token-core" }
 tonic = { version = "0.12", features = ["transport"] }
 prost = "0.13"
 tower = "0.5"

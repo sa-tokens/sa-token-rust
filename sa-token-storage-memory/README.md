@@ -11,7 +11,7 @@ and not shared between instances. For several instances use
 
 ```toml
 [dependencies]
-sa-token-storage-memory = "0.2.1"
+sa-token-storage-memory = "0.2.2"
 ```
 
 ```rust

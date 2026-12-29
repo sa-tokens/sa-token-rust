@@ -22,7 +22,7 @@ another database: see the [storage guide](https://github.com/sa-tokens/sa-token-
 
 ```toml
 [dependencies]
-sa-token-storage-database = "0.2.1"
+sa-token-storage-database = "0.2.2"
 ```
 
 ## 许可证 | License

@@ -16,7 +16,7 @@ To migrate, replace the dependency and rename `sa_token_plugin_actix_web_v4` to
 
 ```toml
 [dependencies]
-sa-token-plugin-actix-web = "0.2.1"
+sa-token-plugin-actix-web = "0.2.2"
 ```
 
 ## 许可证 | License

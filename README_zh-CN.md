@@ -159,7 +159,7 @@ sa-token-rust/
 ```toml
 [dependencies]
 # 一站式包 - 包含核心、宏和存储
-sa-token-plugin-axum = "0.2.1"  # 默认：内存存储
+sa-token-plugin-axum = "0.2.2"  # 默认：内存存储
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -179,13 +179,13 @@ use sa_token_plugin_axum::*;  // ✨ 你需要的一切！
 **通过 features 选择存储后端：**
 ```toml
 # Redis 存储
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 
 # 多个存储后端
-sa-token-plugin-axum = { version = "0.2.1", features = ["memory", "redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["memory", "redis"] }
 
 # 所有存储后端
-sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["full"] }
 ```
 
 **可用的 features：**
@@ -214,16 +214,16 @@ sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
 
 ```toml
 # Axum 0.8 + Redis
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 
 # Actix-web 4 + Redis
-sa-token-plugin-actix-web = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-actix-web = { version = "0.2.2", features = ["redis"] }
 
 # Rocket 0.5 / Salvo / Ntex / Gotham — 默认已与当前支持线对齐
-sa-token-plugin-rocket = "0.2.1"
-sa-token-plugin-salvo = "0.2.1"
-sa-token-plugin-ntex = "0.2.1"
-sa-token-plugin-gotham = "0.2.1"
+sa-token-plugin-rocket = "0.2.2"
+sa-token-plugin-salvo = "0.2.2"
+sa-token-plugin-ntex = "0.2.2"
+sa-token-plugin-gotham = "0.2.2"
 ```
 
 然后：`use sa_token_plugin_<下划线 crate 名>::*;`
@@ -236,9 +236,9 @@ sa-token-plugin-gotham = "0.2.1"
 
 ```toml
 [dependencies]
-sa-token-core = "0.2.1"
-sa-token-storage-memory = "0.2.1"
-sa-token-plugin-axum = "0.2.1"
+sa-token-core = "0.2.2"
+sa-token-storage-memory = "0.2.2"
+sa-token-plugin-axum = "0.2.2"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -273,7 +273,7 @@ async fn main() {
 **添加 Redis feature 到依赖：**
 ```toml
 [dependencies]
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 ```
 
 **使用简化导入：**
@@ -976,7 +976,7 @@ async fn main() {
 
 ## 📋 版本历史
 
-### 版本 0.2.1（当前版本）
+### 版本 0.2.2（当前版本）
 
 - **登录态只有一个写入口**：踢下线、登出、封禁后，access token 和 refresh token 都立即失效。旧版本的登录在读取时自动迁移，用户无需重新登录。
 - **一次请求最多读一次登录态**：宏、提取器和 `StpUtil` 复用中间件的结果。

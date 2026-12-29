@@ -84,7 +84,7 @@ sso.is_allowed_origin("https://app.example");
 Enable it on `sa-token-sso` (`sso-http` on the root crate):
 
 ```toml
-sa-token-sso = { version = "0.2.1", features = ["http"] }
+sa-token-sso = { version = "0.2.2", features = ["http"] }
 ```
 
 Provides:

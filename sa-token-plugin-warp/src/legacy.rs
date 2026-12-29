@@ -11,7 +11,7 @@ use crate::filter::{TokenData, sa_token_filter};
 /// Deprecated no-op: a warp filter cannot establish a context for other filters. Use
 /// [`TokenData::scope`].
 #[deprecated(
-    since = "0.2.1",
+    since = "0.2.2",
     note = "no-op; use `sa_token_filter` + `TokenData::scope`"
 )]
 pub fn sa_token_layer() -> impl Filter<Extract = impl Reply, Error = Infallible> + Clone {
@@ -21,7 +21,7 @@ pub fn sa_token_layer() -> impl Filter<Extract = impl Reply, Error = Infallible>
 /// 已弃用：空操作。上下文随 [`TokenData::scope`] 结束自动释放。
 /// Deprecated no-op: the context is dropped when [`TokenData::scope`] ends.
 #[deprecated(
-    since = "0.2.1",
+    since = "0.2.2",
     note = "no-op; use `sa_token_filter` + `TokenData::scope`"
 )]
 pub fn sa_token_cleanup() -> impl Filter<Extract = impl Reply, Error = Infallible> + Clone {
@@ -34,7 +34,7 @@ pub fn sa_token_cleanup() -> impl Filter<Extract = impl Reply, Error = Infallibl
 /// Deprecated: `inner` finishes *before* any context could exist, so macros inside it always
 /// report "not logged in". Use [`TokenData::scope`].
 #[deprecated(
-    since = "0.2.1",
+    since = "0.2.2",
     note = "`inner` never sees the context; use `sa_token_filter` + `TokenData::scope`"
 )]
 pub fn with_sa_token_scope<F, T>(

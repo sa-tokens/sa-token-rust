@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Deprecated: use sa-token-plugin-ntex"
 
 [dependencies]
-sa-token-plugin-ntex = { version = "0.2.1", path = "../sa-token-plugin-ntex", default-features = false, features = ["ntex-2"] }
+sa-token-plugin-ntex = { version = "0.2.2", path = "../sa-token-plugin-ntex", default-features = false, features = ["ntex-2"] }
 
 [features]
 default = ["memory"]

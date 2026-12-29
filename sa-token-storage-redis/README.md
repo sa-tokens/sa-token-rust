@@ -8,12 +8,12 @@ storage capability is supported. Operations that must be atomic run as Lua scrip
 
 ```toml
 [dependencies]
-sa-token-storage-redis = "0.2.1"
+sa-token-storage-redis = "0.2.2"
 tokio = { version = "1", features = ["full"] }
 ```
 
 使用框架插件时，也可以启用插件的 `redis` feature，例如
-`sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }`。
+`sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }`。
 With a framework plugin you can enable its `redis` feature instead.
 
 ## 连接 | Connecting

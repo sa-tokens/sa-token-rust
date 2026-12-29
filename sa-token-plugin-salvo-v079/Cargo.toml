@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Deprecated: use sa-token-plugin-salvo"
 
 [dependencies]
-sa-token-plugin-salvo = { version = "0.2.1", path = "../sa-token-plugin-salvo", default-features = false, features = ["salvo-079"] }
+sa-token-plugin-salvo = { version = "0.2.2", path = "../sa-token-plugin-salvo", default-features = false, features = ["salvo-079"] }
 
 [features]
 default = ["memory"]

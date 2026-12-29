@@ -377,7 +377,7 @@ impl SaTokenConfigBuilder {
     /// 不再起作用：上下文只通过 `SaTokenContext::scope` 建立
     /// Has no effect: a context only comes from `SaTokenContext::scope`
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "has no effect; enter a context with `SaTokenContext::scope`"
     )]
     pub fn context_auto_create(self, _enable: bool) -> Self {
@@ -574,7 +574,7 @@ impl SaTokenConfigBuilder {
     }
 
     /// 同 [`build_local`](Self::build_local) | Same as [`build_local`](Self::build_local)
-    #[deprecated(since = "0.2.1", note = "renamed to `build_local`")]
+    #[deprecated(since = "0.2.2", note = "renamed to `build_local`")]
     #[must_use]
     pub fn build_manager_only(self) -> SaTokenManager {
         self.build_local()

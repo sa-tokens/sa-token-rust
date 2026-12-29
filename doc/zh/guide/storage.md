@@ -16,9 +16,9 @@ Token、Session、权限缓存等都落在 `SaStorage` 上。官方维护 Memory
 | `full` | 上述全部 | 一并启用 |
 
 ```toml
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 # 或单独依赖
-# sa-token-storage-redis = "0.2.1"
+# sa-token-storage-redis = "0.2.2"
 ```
 
 ## 注入 Builder
@@ -85,10 +85,10 @@ let debug = SharedSerializer::Json(JsonSerializer::with_config(JsonSerializerCon
 
 ```toml
 # 根 meta-crate
-sa-token-rust = { version = "0.2.1", features = ["fory"] }
+sa-token-rust = { version = "0.2.2", features = ["fory"] }
 
 # 或直接依赖 core / adapter
-sa-token-core = { version = "0.2.1", features = ["fory"] }
+sa-token-core = { version = "0.2.2", features = ["fory"] }
 ```
 
 ```rust
@@ -193,7 +193,7 @@ URL 示例：`redis://localhost:6379/0`、`redis://:mypass@localhost:6379/0`。
 基于 sqlx 的 PostgreSQL KV 存储。crate 默认 feature 为 `postgres`：
 
 ```toml
-sa-token-storage-database = "0.2.1"
+sa-token-storage-database = "0.2.2"
 # 等价于 features = ["postgres"]
 ```
 

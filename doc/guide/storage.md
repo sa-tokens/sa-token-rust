@@ -16,9 +16,9 @@ Enable the matching feature on a framework plugin (for example `sa-token-plugin-
 | `full` | all of the above | Enable together |
 
 ```toml
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 # or depend on the storage crate directly
-# sa-token-storage-redis = "0.2.1"
+# sa-token-storage-redis = "0.2.2"
 ```
 
 ## Inject into the builder
@@ -85,10 +85,10 @@ Enable the feature on the crate you depend on:
 
 ```toml
 # root meta-crate
-sa-token-rust = { version = "0.2.1", features = ["fory"] }
+sa-token-rust = { version = "0.2.2", features = ["fory"] }
 
 # or core / adapter directly
-sa-token-core = { version = "0.2.1", features = ["fory"] }
+sa-token-core = { version = "0.2.2", features = ["fory"] }
 ```
 
 ```rust
@@ -193,7 +193,7 @@ This backend only offers basic reads and writes: **login does not work on it**, 
 sqlx-based PostgreSQL KV storage. The crate’s default feature is `postgres`:
 
 ```toml
-sa-token-storage-database = "0.2.1"
+sa-token-storage-database = "0.2.2"
 # equivalent to features = ["postgres"]
 ```
 

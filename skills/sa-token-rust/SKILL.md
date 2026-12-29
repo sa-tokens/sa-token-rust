@@ -3,7 +3,7 @@ name: sa-token-rust
 description: Add or modify authentication and authorization in a Rust web service with sa-token-rust (login, token, logout, kick-out, ban, roles, permissions, path rules, session, refresh token, JWT, SSO, OAuth2) on axum, actix-web, poem, salvo, rocket, warp, tide, gotham, ntex or tonic. 用 sa-token-rust 做登录认证、权限鉴权时使用。
 ---
 
-# sa-token-rust (0.2.1, Rust 1.101+)
+# sa-token-rust (0.2.2, Rust 1.101+)
 
 Talk to the user in their language.
 
@@ -59,8 +59,8 @@ Then print the final config as a short table, each value marked *chosen* or *def
 ## 3. Install
 
 ```bash
-cargo add sa-token-plugin-axum@0.2.1                   # memory storage
-cargo add sa-token-plugin-axum@0.2.1 --features redis  # Redis storage
+cargo add sa-token-plugin-axum@0.2.2                   # memory storage
+cargo add sa-token-plugin-axum@0.2.2 --features redis  # Redis storage
 ```
 
 ## 4. Init: one function, called once at startup

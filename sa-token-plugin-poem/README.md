@@ -9,7 +9,7 @@ re-exports the core types, macros and storages, so this one crate is all you nee
 
 ```toml
 [dependencies]
-sa-token-plugin-poem = "0.2.1"
+sa-token-plugin-poem = "0.2.2"
 poem = "3"
 ```
 

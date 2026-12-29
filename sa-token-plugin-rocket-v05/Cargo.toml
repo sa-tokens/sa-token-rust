@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Deprecated: use sa-token-plugin-rocket"
 
 [dependencies]
-sa-token-plugin-rocket = { version = "0.2.1", path = "../sa-token-plugin-rocket", default-features = false, features = ["rocket-05"] }
+sa-token-plugin-rocket = { version = "0.2.2", path = "../sa-token-plugin-rocket", default-features = false, features = ["rocket-05"] }
 
 [features]
 default = ["memory"]

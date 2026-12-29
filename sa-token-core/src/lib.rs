@@ -32,7 +32,7 @@ pub mod event;
 pub mod guard;
 pub mod keys;
 pub mod permission;
-#[deprecated(since = "0.2.1", note = "import from the crate root instead")]
+#[deprecated(since = "0.2.2", note = "import from the crate root instead")]
 pub mod prelude;
 #[doc(hidden)]
 pub mod redact;

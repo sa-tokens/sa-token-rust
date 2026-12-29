@@ -49,7 +49,7 @@ List public routes in `PathAuthConfig::exclude`, or use `#[sa_ignore("/full/rout
 The default feature is `actix-4`, for Actix-web 4.
 
 ```toml
-sa-token-plugin-actix-web = "0.2.1" # enables actix-4 and memory by default
+sa-token-plugin-actix-web = "0.2.2" # enables actix-4 and memory by default
 ```
 
 ```rust

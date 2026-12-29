@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Deprecated: use sa-token-plugin-actix-web"
 
 [dependencies]
-sa-token-plugin-actix-web = { version = "0.2.1", path = "../sa-token-plugin-actix-web", default-features = false, features = ["actix-4"] }
+sa-token-plugin-actix-web = { version = "0.2.2", path = "../sa-token-plugin-actix-web", default-features = false, features = ["actix-4"] }
 
 [features]
 default = ["memory"]

@@ -817,7 +817,7 @@ macro_rules! deprecated_with_type {
         #[allow(missing_docs, reason = "the deprecation note is the documentation")]
         impl StpUtil {$(
             #[deprecated(
-                since = "0.2.1",
+                since = "0.2.2",
                 note = "use the same method of `StpUtil::stp_logic(login_type)?`"
             )]
             pub async fn $name(
@@ -861,7 +861,7 @@ macro_rules! deprecated_predicate_with_type {
         #[allow(missing_docs, reason = "the deprecation note is the documentation")]
         impl StpUtil {$(
             #[deprecated(
-                since = "0.2.1",
+                since = "0.2.2",
                 note = "use the same method of `StpUtil::stp_logic(login_type)?`"
             )]
             pub async fn $name(login_type: &str, login_id: impl LoginId, $arg: $ty) -> bool {
@@ -886,7 +886,7 @@ deprecated_predicate_with_type! {
 #[allow(missing_docs, reason = "the deprecation note is the documentation")]
 impl StpUtil {
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "use `StpUtil::stp_logic(login_type)?.login(..)`"
     )]
     pub async fn login_with_type(
@@ -898,7 +898,7 @@ impl StpUtil {
             .await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `SaTokenManager::login`")]
+    #[deprecated(since = "0.2.2", note = "use `SaTokenManager::login`")]
     pub async fn login_with_manager(
         manager: &SaTokenManager,
         login_id: impl Into<String> + Send,
@@ -906,7 +906,7 @@ impl StpUtil {
         manager.login(login_id).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `SaTokenManager::logout`")]
+    #[deprecated(since = "0.2.2", note = "use `SaTokenManager::logout`")]
     pub async fn logout_with_manager(
         manager: &SaTokenManager,
         token: &TokenValue,
@@ -914,7 +914,7 @@ impl StpUtil {
         manager.logout(token).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `SaTokenManager::kick_out`")]
+    #[deprecated(since = "0.2.2", note = "use `SaTokenManager::kick_out`")]
     pub async fn kick_out_with_manager(
         manager: &SaTokenManager,
         login_type: &str,
@@ -923,32 +923,32 @@ impl StpUtil {
         manager.kick_out(login_type, &login_id.as_login_id()).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `SaTokenManager::is_valid`")]
+    #[deprecated(since = "0.2.2", note = "use `SaTokenManager::is_valid`")]
     pub async fn is_login_with_manager(manager: &SaTokenManager, token: &TokenValue) -> bool {
         manager.is_valid(token).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `logout`")]
+    #[deprecated(since = "0.2.2", note = "use `logout`")]
     pub async fn logout_by_token(token: &TokenValue) -> SaTokenResult<()> {
         Self::logout(token).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `has_all_permissions`")]
+    #[deprecated(since = "0.2.2", note = "use `has_all_permissions`")]
     pub async fn has_permissions_and(login_id: impl LoginId, permissions: &[&str]) -> bool {
         Self::has_all_permissions(login_id, permissions).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `has_any_permission`")]
+    #[deprecated(since = "0.2.2", note = "use `has_any_permission`")]
     pub async fn has_permissions_or(login_id: impl LoginId, permissions: &[&str]) -> bool {
         Self::has_any_permission(login_id, permissions).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `has_all_roles`")]
+    #[deprecated(since = "0.2.2", note = "use `has_all_roles`")]
     pub async fn has_roles_and(login_id: impl LoginId, roles: &[&str]) -> bool {
         Self::has_all_roles(login_id, roles).await
     }
 
-    #[deprecated(since = "0.2.1", note = "use `has_any_role`")]
+    #[deprecated(since = "0.2.2", note = "use `has_any_role`")]
     pub async fn has_roles_or(login_id: impl LoginId, roles: &[&str]) -> bool {
         Self::has_any_role(login_id, roles).await
     }

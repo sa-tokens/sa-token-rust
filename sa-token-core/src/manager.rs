@@ -381,7 +381,7 @@ impl SaTokenManager {
     }
 
     /// 同 [`get_token_info`](Self::get_token_info) | Same as `get_token_info`
-    #[deprecated(since = "0.2.1", note = "use `authenticate`")]
+    #[deprecated(since = "0.2.2", note = "use `authenticate`")]
     pub async fn load_and_touch(&self, token: &TokenValue) -> SaTokenResult<TokenInfo> {
         self.get_token_info(token).await
     }
@@ -696,7 +696,7 @@ macro_rules! deprecated_with_type {
         #[doc(hidden)]
         impl SaTokenManager {
             $(#[deprecated(
-                since = "0.2.1",
+                since = "0.2.2",
                 note = "use the same method of `stp_logic(login_type)`"
             )]
             #[allow(missing_docs, reason = "the deprecation note is the documentation")]
@@ -740,7 +740,7 @@ deprecated_with_type! {
 impl SaTokenManager {
     /// 替换存储键布局 | Replace the storage key layout
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "set it with `SaTokenConfig::builder().key_layout(..)`"
     )]
     #[must_use]
@@ -750,7 +750,7 @@ impl SaTokenManager {
 
     /// 替换序列化器 | Replace the serializer
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "set it with `SaTokenConfig::builder().serializer(..)`"
     )]
     #[must_use]
@@ -760,7 +760,7 @@ impl SaTokenManager {
 
     /// 设置权限与角色数据源 | Set the permission and role data source
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "set it with `SaTokenConfig::builder().stp_interface(..)`"
     )]
     #[must_use]
@@ -770,7 +770,7 @@ impl SaTokenManager {
 
     /// 替换权限匹配策略 | Replace the permission matcher
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "set it with `SaTokenConfig::builder().permission_matcher(..)`"
     )]
     #[must_use]
@@ -780,7 +780,7 @@ impl SaTokenManager {
 
     /// 替换角色匹配策略 | Replace the role matcher
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "set it with `SaTokenConfig::builder().role_matcher(..)`"
     )]
     #[must_use]
@@ -790,7 +790,7 @@ impl SaTokenManager {
 
     /// 使用共享的事件总线 | Use a shared event bus
     #[deprecated(
-        since = "0.2.1",
+        since = "0.2.2",
         note = "set it with `SaTokenConfig::builder().event_bus(..)`"
     )]
     #[must_use]

@@ -49,7 +49,7 @@ async fn me(SaTokenExtractor(token): SaTokenExtractor) -> String {
 默认 feature 为 `actix-4`，对应 Actix-web 4。
 
 ```toml
-sa-token-plugin-actix-web = "0.2.1" # 默认启用 actix-4 和 memory
+sa-token-plugin-actix-web = "0.2.2" # 默认启用 actix-4 和 memory
 ```
 
 ```rust

@@ -6,7 +6,7 @@ Use this page when upgrading from 0.1.x to 0.2.0.
 
 Design is inspired by Dromara sa-token; this tree is an independent implementation (MIT OR Apache-2.0). See `NOTICE`.
 
-::: tip Upgrading from 0.2.0 to 0.2.1
+::: tip Upgrading from 0.2.0 or 0.2.1 to 0.2.2
 The main changes are listed in the [version history](https://github.com/sa-tokens/sa-token-rust/blob/main/README.md#-version-history). Existing logins stay valid.
 :::
 
@@ -34,7 +34,7 @@ SaTokenConfig::builder()
 
 ### `#[sa_ignore]` does not skip middleware
 
-List public paths in `PathAuthConfig::exclude`. Since 0.2.1 `#[sa_ignore("/full/route/path")]` works as well; without a path it still does not affect middleware.
+List public paths in `PathAuthConfig::exclude`. Since 0.2.2 `#[sa_ignore("/full/route/path")]` works as well; without a path it still does not affect middleware.
 
 ### Online users are presence
 
@@ -75,7 +75,7 @@ Storage payloads (token info, sessions, nonce, OAuth2/SSO, …) go through `SaTo
 | `SaStorage::keys` | `SaStorage::scan` until `next_cursor == 0` |
 | Direct `SaStorage` in services | `SaTokenDao` (`set_object` / `get_object` / `cas` / `list_*`) |
 | `sa-token-plugin-*-core` | `sa-token-plugin-common` (`SaTokenState`) |
-| `FrameworkAdapter` | none (`SaTokenPlugin` replaced it in 0.2.0 and is removed in 0.2.1) |
+| `FrameworkAdapter` | none (`SaTokenPlugin` replaced it in 0.2.0 and is removed in 0.2.2) |
 | `init_manager` as happy path | `try_init_manager` → `Result` |
 | `put_stp_logic` / global registry | **Deprecated no-ops** — use `SaLogic::new` / `StpUtil::stp_logic` (cheap Clone façade; no registry) |
 | Process-local OAuth2/SSO `HashMap` | Dao-backed stores |
@@ -106,7 +106,7 @@ Do not rely on the database backend for nonce one-shot consume, online indexes, 
 
 ## Upgrade checklist
 
-1. Bump every `sa-token-*` dependency to `0.2.1`.
+1. Bump every `sa-token-*` dependency to `0.2.2`.
 2. Replace `*-core` imports with `sa-token-plugin-common` / the plugin prelude.
 3. Switch `init_manager` → `try_init_manager`; use `try_build` in libraries.
 4. Handle `Result` from token generation, online users, and JWT.

@@ -84,7 +84,7 @@ sso.is_allowed_origin("https://app.example");
 在 `sa-token-sso` 上启用（根 crate 对应 `sso-http`）：
 
 ```toml
-sa-token-sso = { version = "0.2.1", features = ["http"] }
+sa-token-sso = { version = "0.2.2", features = ["http"] }
 ```
 
 提供：

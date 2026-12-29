@@ -132,7 +132,7 @@ All plugins provide:
 ```toml
 [dependencies]
 # All-in-one package - includes core, macros, and storage
-sa-token-plugin-axum = "0.2.1"  # Default: memory storage
+sa-token-plugin-axum = "0.2.2"  # Default: memory storage
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -152,13 +152,13 @@ use sa_token_plugin_axum::*;  // ✨ Everything you need!
 **Choose your storage backend with features:**
 ```toml
 # Redis storage
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 
 # Multiple storage backends
-sa-token-plugin-axum = { version = "0.2.1", features = ["memory", "redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["memory", "redis"] }
 
 # All storage backends
-sa-token-plugin-axum = { version = "0.2.1", features = ["full"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["full"] }
 ```
 
 **Available features:**
@@ -187,16 +187,16 @@ One plugin dependency is enough: the framework version feature is on by default,
 
 ```toml
 # Axum 0.8 + Redis
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 
 # Actix-web 4 + Redis
-sa-token-plugin-actix-web = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-actix-web = { version = "0.2.2", features = ["redis"] }
 
 # Rocket 0.5 / Salvo / Ntex / Gotham — defaults match current supported lines
-sa-token-plugin-rocket = "0.2.1"
-sa-token-plugin-salvo = "0.2.1"
-sa-token-plugin-ntex = "0.2.1"
-sa-token-plugin-gotham = "0.2.1"
+sa-token-plugin-rocket = "0.2.2"
+sa-token-plugin-salvo = "0.2.2"
+sa-token-plugin-ntex = "0.2.2"
+sa-token-plugin-gotham = "0.2.2"
 ```
 
 Then: `use sa_token_plugin_<crate_name_with_underscores>::*;`
@@ -209,9 +209,9 @@ If you prefer fine-grained control, you can still import packages separately:
 
 ```toml
 [dependencies]
-sa-token-core = "0.2.1"
-sa-token-storage-memory = "0.2.1"
-sa-token-plugin-axum = "0.2.1"
+sa-token-core = "0.2.2"
+sa-token-storage-memory = "0.2.2"
+sa-token-plugin-axum = "0.2.2"
 tokio = { version = "1", features = ["full"] }
 axum = "0.8"
 ```
@@ -246,7 +246,7 @@ async fn main() {
 **Add Redis feature to your dependency:**
 ```toml
 [dependencies]
-sa-token-plugin-axum = { version = "0.2.1", features = ["redis"] }
+sa-token-plugin-axum = { version = "0.2.2", features = ["redis"] }
 ```
 
 **With simplified import:**
@@ -951,7 +951,7 @@ The guides and the error reference are available in English and Chinese.
 
 ## 📋 Version History
 
-### Version 0.2.1 (Current)
+### Version 0.2.2 (Current)
 
 - **One writer for login state**: after a kick-out, logout or ban, access and refresh tokens stop working at once. Logins from older versions are migrated when read; nobody has to log in again.
 - **At most one login read per request**: macros, extractors and `StpUtil` reuse the result of the middleware.

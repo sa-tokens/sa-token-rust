@@ -5,7 +5,7 @@ English | [中文](/zh/guide/oauth2.md)
 OAuth2 lives in its own crate, `sa-token-oauth2` (or the `oauth2` feature of the root crate, as `sa_token_rust::oauth2`).
 
 ```toml
-sa-token-oauth2 = "0.2.1"
+sa-token-oauth2 = "0.2.2"
 ```
 
 `OAuth2Manager` covers authorization-code, refresh, password, and client-credentials flows. State is persisted through `SaTokenDao`. You can share Dao / key prefix with an existing `SaTokenManager`.

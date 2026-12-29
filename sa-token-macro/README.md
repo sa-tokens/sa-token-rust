@@ -11,8 +11,8 @@ rarely needed.
 
 ```toml
 [dependencies]
-sa-token-macro = "0.2.1"
-sa-token-core = "0.2.1"
+sa-token-macro = "0.2.2"
+sa-token-core = "0.2.2"
 ```
 
 ## 使用 | Usage

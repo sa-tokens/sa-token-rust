@@ -16,7 +16,7 @@ To migrate, replace the dependency and rename `sa_token_plugin_salvo_v079` to
 
 ```toml
 [dependencies]
-sa-token-plugin-salvo = "0.2.1"
+sa-token-plugin-salvo = "0.2.2"
 ```
 
 ## 许可证 | License

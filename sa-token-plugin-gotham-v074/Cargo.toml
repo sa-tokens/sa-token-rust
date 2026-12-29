@@ -9,7 +9,7 @@ repository.workspace = true
 description = "Deprecated: use sa-token-plugin-gotham"
 
 [dependencies]
-sa-token-plugin-gotham = { version = "0.2.1", path = "../sa-token-plugin-gotham", default-features = false, features = ["gotham-07"] }
+sa-token-plugin-gotham = { version = "0.2.2", path = "../sa-token-plugin-gotham", default-features = false, features = ["gotham-07"] }
 
 [features]
 default = ["memory"]

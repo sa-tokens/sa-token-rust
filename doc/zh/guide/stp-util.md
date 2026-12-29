@@ -66,7 +66,7 @@ let token = StpUtil::stp_logic("admin")?.login("10001").await?;
 
 **注意：** `login` / `login_with_extra` 固定登录到 **default** 账号体系，**不会**走 `resolve_login_type`。非 default 请用 `StpUtil::stp_logic(login_type)?`（[`SaLogic`](./multi-account.md)）或 `TokenBuilder`。
 
-其余多数短方法（`kick_out`、`get_session`、`disable`、`has_permission` 等）在有请求上下文时优先用当前 `login_type`，否则回落 `default`。`*_with_type` 系列自 0.2.1 弃用，改用 `StpUtil::stp_logic(login_type)?` 上的同名方法。
+其余多数短方法（`kick_out`、`get_session`、`disable`、`has_permission` 等）在有请求上下文时优先用当前 `login_type`，否则回落 `default`。`*_with_type` 系列自 0.2.2 弃用，改用 `StpUtil::stp_logic(login_type)?` 上的同名方法。
 
 ## TokenBuilder
 

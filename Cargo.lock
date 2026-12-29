@@ -4804,7 +4804,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sa-token-adapter"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4817,7 +4817,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4843,7 +4843,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-integration-tests"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "actix-http",
  "actix-web",
@@ -4886,7 +4886,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-macro"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
@@ -4899,7 +4899,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-oauth2"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "argon2",
  "async-trait",
@@ -4916,7 +4916,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-online"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4931,7 +4931,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-actix-web"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "actix-web",
  "sa-token-adapter",
@@ -4945,14 +4945,14 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-actix-web-v4"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sa-token-plugin-actix-web",
 ]
 
 [[package]]
 name = "sa-token-plugin-axum"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum 0.8.9",
  "http 1.6.0",
@@ -4969,7 +4969,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-common"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "http 1.6.0",
  "sa-token-adapter",
@@ -4985,7 +4985,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-gotham"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "gotham",
  "sa-token-adapter",
@@ -4999,14 +4999,14 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-gotham-v074"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sa-token-plugin-gotham",
 ]
 
 [[package]]
 name = "sa-token-plugin-ntex"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ntex",
  "sa-token-adapter",
@@ -5020,14 +5020,14 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-ntex-v212"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sa-token-plugin-ntex",
 ]
 
 [[package]]
 name = "sa-token-plugin-poem"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "poem",
  "sa-token-adapter",
@@ -5041,7 +5041,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-rocket"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "rocket",
  "sa-token-adapter",
@@ -5055,14 +5055,14 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-rocket-v05"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sa-token-plugin-rocket",
 ]
 
 [[package]]
 name = "sa-token-plugin-salvo"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "http 1.6.0",
  "sa-token-adapter",
@@ -5077,14 +5077,14 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-salvo-v079"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sa-token-plugin-salvo",
 ]
 
 [[package]]
 name = "sa-token-plugin-tide"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "sa-token-adapter",
@@ -5099,7 +5099,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-tonic"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "http 1.6.0",
  "sa-token-adapter",
@@ -5115,7 +5115,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-plugin-warp"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "sa-token-adapter",
  "sa-token-core",
@@ -5129,7 +5129,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-rust"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5150,7 +5150,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-sso"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5168,7 +5168,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-storage-database"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5181,7 +5181,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-storage-memory"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5193,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-storage-redis"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "redis",
@@ -5206,7 +5206,7 @@ dependencies = [
 
 [[package]]
 name = "sa-token-storage-testkit"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "sa-token-adapter",
@@ -5780,7 +5780,7 @@ dependencies = [
 
 [[package]]
 name = "sqlite-storage-example"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6615,7 +6615,7 @@ dependencies = [
 
 [[package]]
 name = "tonic-full-example"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "prost",
  "sa-token-core",

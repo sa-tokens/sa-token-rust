@@ -1,6 +1,6 @@
 [package]
 name = "actix-web-example"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.101.0"
 publish = false
@@ -10,7 +10,7 @@ default = []
 redis = ["sa-token-plugin-actix-web/redis"]
 
 [dependencies]
-sa-token-plugin-actix-web = { version = "0.2.1", path = "../../sa-token-plugin-actix-web" }
+sa-token-plugin-actix-web = { version = "0.2.2", path = "../../sa-token-plugin-actix-web" }
 
 actix-web = "4.18.1"
 serde = { version = "1.0", features = ["derive"] }

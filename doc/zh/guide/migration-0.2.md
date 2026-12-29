@@ -6,7 +6,7 @@
 
 设计灵感来自 Dromara sa-token；本仓库为独立实现（MIT OR Apache-2.0），见 `NOTICE`。
 
-::: tip 从 0.2.0 升级到 0.2.1
+::: tip 从 0.2.0 或 0.2.1 升级到 0.2.2
 主要改动见[版本历史](https://github.com/sa-tokens/sa-token-rust/blob/main/README_zh-CN.md#-版本历史)。已有登录继续有效。
 :::
 
@@ -34,7 +34,7 @@ SaTokenConfig::builder()
 
 ### `#[sa_ignore]` 不跳过中间件
 
-公开路径写入 `PathAuthConfig::exclude`。0.2.1 起也可以写 `#[sa_ignore("/完整/路由/路径")]`；不写路径时仍不影响中间件。
+公开路径写入 `PathAuthConfig::exclude`。0.2.2 起也可以写 `#[sa_ignore("/完整/路由/路径")]`；不写路径时仍不影响中间件。
 
 ### 在线用户是 presence
 
@@ -75,7 +75,7 @@ TokenInfo、Session、Nonce、OAuth2/SSO 等存储载荷经 `SaTokenConfig.seria
 | `SaStorage::keys` | `SaStorage::scan` 直到 `next_cursor == 0` |
 | 服务直接握 `SaStorage` | `SaTokenDao`（`set_object` / `get_object` / `cas` / `list_*`） |
 | `sa-token-plugin-*-core` | `sa-token-plugin-common`（`SaTokenState`） |
-| `FrameworkAdapter` | 无（0.2.0 改为 `SaTokenPlugin`，0.2.1 已删除） |
+| `FrameworkAdapter` | 无（0.2.0 改为 `SaTokenPlugin`，0.2.2 已删除） |
 | `init_manager` 主路径 | `try_init_manager` → `Result` |
 | `put_stp_logic` / 全局注册 | **废弃空操作** — 改用 `SaLogic::new` / `StpUtil::stp_logic`（廉价 Clone 门面，无注册表） |
 | 进程内 OAuth2/SSO `HashMap` | Dao 后端存储 |
@@ -106,7 +106,7 @@ nonce 一次性消费、在线索引、多端列表暂勿依赖 database 后端�
 
 ## 升级清单
 
-1. 所有 `sa-token-*` 升到 `0.2.1`。
+1. 所有 `sa-token-*` 升到 `0.2.2`。
 2. `*-core` import 改为 `sa-token-plugin-common` / 插件 prelude。
 3. `init_manager` → `try_init_manager`；库代码用 `try_build`。
 4. 处理 Token 生成、在线用户、JWT 的 `Result`。
